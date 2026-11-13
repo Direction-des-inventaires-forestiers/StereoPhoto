@@ -30,7 +30,10 @@ Deux comportements de navigation, et un troisième état.
 
 - la roulette zoome, au lieu de régler la parallaxe ;
 - le bouton du milieu déplace la carte, comme la navigation principale de QGIS ;
-- le modèle photo change de lui-même quand la vue atteint la limite du modèle affiché, le voisin étant choisi selon l'orientation de la caméra ;
+- les deux vues suivent le canevas quel que soit le geste qui l'a déplacé, les outils et les raccourcis de QGIS compris : c'est le changement d'emprise du canevas qui les entraîne, et non le geste ;
+- le modèle photo change de lui-même quand la vue atteint la limite du modèle affiché. Le voisin est choisi selon l'orientation de la caméra tant que la vue reste sur un modèle adjacent ; après un saut de plusieurs modèles, c'est la paire sous le centre de la vue qui se charge, celle que donnerait le bouton **Trouver la paire avec QGIS**. Au-delà du bloc de photos, rien ne se charge et la navigation continue ;
+- le modèle ne change qu'une fois le canevas immobile : un déplacement continu qui traverse plusieurs paires n'en charge qu'une, celle du point d'arrêt ;
+- le canevas n'est pas repoussé par les vues : hors synchronisation, il commande et les vues suivent ;
 - les raccourcis de QGIS répondent de nouveau, l'interception du clavier étant levée le temps de cet état.
 
 `Échap` ramène à la navigation synchronisée. Choisir un outil dans une barre d'outils de QGIS en sort également, comme pour n'importe quel outil de carte.
