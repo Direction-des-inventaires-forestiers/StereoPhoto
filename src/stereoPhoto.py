@@ -58,6 +58,7 @@ from qgis.PyQt.QtCore import (
     QRectF,
     Qt,
     QThread,
+    QTimer,
 )
 from qgis.PyQt.QtGui import (
     QBrush,
@@ -98,6 +99,8 @@ from .gestionDossier import (
     get_neighbors_and_pairs,
     findPairWithCoord,
     compute_overlap,
+    identifiantsVoisins,
+    coordSurUnModele,
 )
 from .orientationModele import directionProchainModele
 from .config import (
@@ -109,8 +112,10 @@ from .config import (
     NAVIGATION_ARRET_THREAD_DELAI_MAX_MS,
     NAVIGATION_CURSEUR_LIBRE_PAR_DEFAUT,
     NAVIGATION_ECART_ALTITUDE_MNT_MAX_M,
+    NAVIGATION_SUIVI_DELAI_MODELE_MS,
     NAVIGATION_ZOOM_NIVEAUX,
     PAR_CAMERA_ORIENTATION_TOLERANCE_DEG,
+    RECHERCHE_PAIRE_DISTANCE_MAX_M,
     DRAW_LINE_PEN_WIDTH_PX,
     GEOMETRY_PEN_WIDTH_PX,
     GEOMETRY_POINT_RADIUS_PX,
@@ -243,6 +248,32 @@ class stereoPhoto(object):
         # posés, ce qui évite les lignes en double et les fichiers verrouillés.
         initialiser_journal()
         self.journal = obtenir_journal(__name__)
+
+        # Posé ici parce que le récepteur du canevas ci-dessous peut être
+        # atteint avant qu'une session existe : initGlobalParam() ne tourne
+        # qu'à l'ouverture d'une session, et le canevas, lui, bouge dès le
+        # chargement de l'extension.
+        self.horsSynchronisation = False
+        self.canevasPiloteParLExtension = False
+
+        # Décision de modèle différée : construite une fois, et non par geste.
+        # Le recadrage des vues la redémarre à chaque mouvement du canevas, et
+        # elle ne tire qu'à l'arrêt. Voir deciderModeleApresSuivi().
+        self.minuterieModele = QTimer()
+        self.minuterieModele.setSingleShot(True)
+        self.minuterieModele.timeout.connect(self.deciderModeleApresSuivi)
+        self.derniereCoordSuivie = None
+        self.dernierPointImageSuivi = None
+
+        # Connexion posée ici, et non dans setConnection() : le canevas est un
+        # singleton de QGIS qui survit aux sessions, alors que setConnection()
+        # est rejouée à chaque ouverture et empilerait les connexions. Même
+        # raison que pour actionUnlockCursor et pour le signal cleared du
+        # projet. Elle n'est jamais rompue : l'état hors-synchronisation se
+        # quitte par cinq chemins, dont le choix d'un outil dans la barre de
+        # QGIS, qui ne passe par aucune de nos méthodes. C'est la garde d'état
+        # de suivreCanevasHorsSync() qui décide, pas la connexion.
+        self.canvas.extentsChanged.connect(self.suivreCanevasHorsSync)
 
     # Place le bouton de l'application dans QGIS
     def initGui(self):
@@ -405,6 +436,17 @@ class stereoPhoto(object):
         except TypeError:
             # Connexion déjà rompue : cas normal si initGui() n'a pas tourné.
             self.journal.debug("Aucun raccordement au projet à rompre")
+
+        # Le canevas survit à l'extension : sans cette rupture, le récepteur
+        # d'une instance déchargée reste branché et tire à chaque déplacement
+        # de la carte, sur des fenêtres photo et des gestionnaires d'image en
+        # cours de démolition. Au rechargement de l'extension, les instances
+        # s'empilent sur le même canevas.
+        self.minuterieModele.stop()
+        try:
+            self.canvas.extentsChanged.disconnect(self.suivreCanevasHorsSync)
+        except TypeError:
+            self.journal.debug("Aucun suivi du canevas à rompre")
 
         self.iface.removePluginMenu("&StereoPhoto", self.actionMainMenu)
         # self.iface.removeToolBarIcon(self.actionMainMenu)
@@ -586,6 +628,11 @@ class stereoPhoto(object):
         # ne suivent plus le curseur, elles suivent le canevas de QGIS.
         self.horsSynchronisation = False
 
+        # Vrai le temps que setExtent2Canvas() pousse la vue photo vers le
+        # canevas. Le canevas émet alors extentsChanged, et sans ce drapeau le
+        # recadrage repartirait sur une emprise que nous venons de poser.
+        self.canevasPiloteParLExtension = False
+
     def setConnection(self):
 
         self.optWindow.ui.importLineProject.textChanged.connect(self.newPictureFile)
@@ -611,8 +658,6 @@ class stereoPhoto(object):
         self.navigMapTool.mouseMoved.connect(self.mouseMoveEvent)
         self.navigMapTool.keybordSignal.connect(self.keyboardHandler)
 
-        self.horsSyncMapTool.panDemande.connect(self.suivreCanevasHorsSync)
-        self.horsSyncMapTool.zoomDemande.connect(self.zoomerHorsSync)
         self.horsSyncMapTool.retourSynchronise.connect(self.retourNavigationPhoto)
 
     # Fonction appelée lors de la fermeture du mOpt
@@ -628,6 +673,11 @@ class stereoPhoto(object):
         self.fermetureEnCours = True
         try:
             self.enableShow = False
+            # Avant la démolition des scènes : une décision de modèle qui
+            # tirerait après coup chargerait une paire dans une session fermée.
+            self.minuterieModele.stop()
+            self.derniereCoordSuivie = None
+            self.dernierPointImageSuivi = None
             self.canvas.unsetMapTool(self.navigMapTool)
             self.canvas.unsetMapTool(self.horsSyncMapTool)
             self.horsSynchronisation = False
@@ -974,21 +1024,15 @@ class stereoPhoto(object):
             qgisExtent.xMinimum() + qgisExtent.width() / 2,
             qgisExtent.yMinimum() + qgisExtent.height() / 2,
         )
-        bestFit = findPairWithCoord(self.currentParDict, centerCoord)
 
-        width = qgisExtent.width()
-        height = qgisExtent.height()
-        imageID = bestFit[0]
-        distance = bestFit[1]
-
-        # Zone de 7.5 km pour être proche de la photo le plus possible
-        if max(width, height, distance) < 7500:
-            self.buttonPosition = centerCoord
-            self.buttonMapUnit = self.canvas.mapUnitsPerPixel()
-            self.setPairWithPARId(imageID)
-            if self.enableShow and self.leftParID != "":
-                self.loadNewPair()
-        else:
+        # L'emprise du canevas n'est bornée que sur ce chemin : le bouton
+        # demande une vue assez serrée pour que son centre désigne une paire,
+        # alors que le suivi du canevas s'appuie sur l'emprise des photos.
+        vueTropLarge = (
+            max(qgisExtent.width(), qgisExtent.height())
+            >= RECHERCHE_PAIRE_DISTANCE_MAX_M
+        )
+        if vueTropLarge or not self.chargerPaireAPosition(centerCoord):
             self.buttonPosition = None
             # Sans message, le bouton restait sans effet visible : l'utilisateur
             # ne pouvait pas distinguer une vue mal placée d'une panne.
@@ -996,6 +1040,33 @@ class stereoPhoto(object):
                 "Aucune paire trouvée à cet endroit. Rapprochez la vue de la "
                 "zone des photos et zoomez sous 7,5 km avant de réessayer."
             )
+
+    def chargerPaireAPosition(self, coordCentre):
+        """Charge la paire qui couvre une coordonnée terrain.
+
+        Rend vrai si une paire a été retenue. L'appelant décide quoi faire d'un
+        échec : le bouton avertit l'utilisateur, le suivi du canevas se tait,
+        un message par mouvement étant intenable pendant un déplacement.
+        """
+        imageID, distance = findPairWithCoord(self.currentParDict, coordCentre)
+
+        if distance >= RECHERCHE_PAIRE_DISTANCE_MAX_M:
+            self.journal.debug(
+                "Aucune paire sous %s : la plus proche est à %.0f m",
+                coordCentre,
+                distance,
+            )
+            return False
+
+        # La coordonnée visée, non bornée, sert de point d'ouverture à la
+        # nouvelle paire : setStartingView() y recentre les deux vues et
+        # setInitialCursorAltitude() y lit l'altitude du terrain.
+        self.buttonPosition = coordCentre
+        self.buttonMapUnit = self.canvas.mapUnitsPerPixel()
+        self.setPairWithPARId(imageID)
+        if self.enableShow and self.leftParID != "":
+            self.loadNewPair()
+        return True
 
     def createGraphicsWindows(self):
 
@@ -1217,7 +1288,13 @@ class stereoPhoto(object):
         self.setInitialCursorAltitude()
         self.setBaseTransform()
         self.setStartingView()
-        self.setExtent2Canvas()
+
+        if not self.horsSynchronisation:
+            # Hors synchronisation, le canevas commande et les vues suivent :
+            # le repousser ici défairait le déplacement que le photo-interprète
+            # vient de faire, et le recadrage qui en découle rappellerait ce
+            # chargement.
+            self.setExtent2Canvas()
 
         if ignoreMapTool:
             # Le chargement vient de la navigation elle-même : on remet l'outil
@@ -1772,36 +1849,51 @@ class stereoPhoto(object):
 
     # --- État hors-synchronisation -----------------------------------------
     #
-    # Les trois récepteurs ci-dessous sont appelés après que l'outil a déjà
-    # déplacé ou zoomé le canevas de QGIS : les vues photo n'ont qu'à s'y
-    # réaligner. C'est l'inverse de setExtent2Canvas(), qui pousse la vue photo
-    # vers le canevas.
+    # Les récepteurs ci-dessous sont appelés après que le canevas de QGIS a
+    # déjà bougé : les vues photo n'ont qu'à s'y réaligner. C'est l'inverse de
+    # setExtent2Canvas(), qui pousse la vue photo vers le canevas.
 
     def suivreCanevasHorsSync(self):
-        """Pan « main » : les deux vues suivent le canevas, à échelle égale."""
-        self.recadrerVuesSurCanevas()
+        """Les deux vues suivent le canevas, échelle comprise.
 
-    def zoomerHorsSync(self):
-        """Roulette : les deux vues suivent le canevas, échelle comprise."""
-        self.recadrerVuesSurCanevas(ajusterEchelle=True)
+        Branchée sur extentsChanged du canevas, et non sur les gestes de
+        horsSyncMapTool : le signal part aussi pour le déplacement natif de
+        QGIS, les barres de défilement, les flèches du clavier et la boîte
+        d'échelle, qui répondent tous de nouveau dans cet état et dont aucun ne
+        passe par notre outil de carte.
+        """
+        # Le canevas bouge aussi en navigation synchronisée, à chaque mouvement
+        # de souris : recenterMouse() y appelle setCenter() puis refresh(). Sans
+        # cette garde, le recadrage tournerait en concurrence avec
+        # mouseMoveEvent et le piège à souris deviendrait inutilisable.
+        if not self.horsSynchronisation:
+            return
+
+        # L'emprise vient de nous : la suivre serait suivre notre propre trace.
+        if self.canevasPiloteParLExtension:
+            return
+
+        self.recadrerVuesSurCanevas()
 
     def retourNavigationPhoto(self):
         """Retour en navigation synchronisée, sur la vue quittée."""
         if self.enableShow:
             self.windowHandler("picture")
 
-    def recadrerVuesSurCanevas(self, ajusterEchelle=False):
+    def recadrerVuesSurCanevas(self):
         if self.isLoadingPair or not self.enableShow:
             return
         if self.cursorAltitude is None or not hasattr(self, "graphWindowLeft"):
             return
 
-        if ajusterEchelle:
-            # Même calcul que la branche CTRL de wheelActionEvent() : l'échelle
-            # d'affichage des photos se déduit de celle du canevas.
-            self.currentScale = (
-                self.leftPictureManager.groundPixelSize / self.canvas.mapUnitsPerPixel()
-            )
+        # Même calcul que la branche CTRL de wheelActionEvent() : l'échelle
+        # d'affichage des photos se déduit de celle du canevas. Recalculée à
+        # chaque fois, et non sous condition : extentsChanged ne distingue pas
+        # un déplacement d'un zoom, et sur un déplacement pur la division rend
+        # la même valeur, les opérandes n'ayant pas changé.
+        self.currentScale = (
+            self.leftPictureManager.groundPixelSize / self.canvas.mapUnitsPerPixel()
+        )
 
         centre = self.canvas.center()
         coordCentre = (centre.x(), centre.y())
@@ -1826,7 +1918,24 @@ class stereoPhoto(object):
             scenePointR, self.currentScale, recentrerCroix=False
         )
 
-        self.changerModeleSiBordFranchi(pointImageGauche)
+        # Le recadrage des vues est immédiat, la décision de modèle attend
+        # l'arrêt : un déplacement continu traverse plusieurs paires, et
+        # décider à chaque pas enchaînerait autant de chargements. start()
+        # redémarre une minuterie déjà en cours, ce qui fait l'anti-rebond.
+        self.derniereCoordSuivie = coordCentre
+        self.dernierPointImageSuivi = pointImageGauche
+        self.minuterieModele.start(NAVIGATION_SUIVI_DELAI_MODELE_MS)
+
+    def deciderModeleApresSuivi(self):
+        """Décide du changement de modèle une fois le canevas immobile."""
+        if not self.horsSynchronisation or self.isLoadingPair:
+            return
+        if not self.enableShow or self.dernierPointImageSuivi is None:
+            return
+
+        self.changerModeleSiBordFranchi(
+            self.dernierPointImageSuivi, self.derniereCoordSuivie
+        )
 
     def chargerRaccourcis(self):
         """Lit la table des raccourcis et la tient prête pour le clavier.
@@ -2276,9 +2385,18 @@ class stereoPhoto(object):
         dpi = self.canvas.mapSettings().outputDpi()
 
         scale_canvas = meters_per_pixel * dpi / 0.0254  # Valeur pour mètre vers pouce
-        self.canvas.zoomScale(scale_canvas)
-        self.canvas.setCenter(QgsPointXY(cx, cy))
-        self.canvas.refresh()
+
+        # setExtent() émet extentsChanged dans la même pile d'appel : le
+        # drapeau est levé le temps des trois gestes et relâché par finally,
+        # sans minuterie, contrairement au garde du curseur synthétique où
+        # l'événement vient du système et arrive plus tard.
+        self.canevasPiloteParLExtension = True
+        try:
+            self.canvas.zoomScale(scale_canvas)
+            self.canvas.setCenter(QgsPointXY(cx, cy))
+            self.canvas.refresh()
+        finally:
+            self.canevasPiloteParLExtension = False
 
     def mouseMoveEvent(self, coordinate):
         if self.isLoadingPair:
@@ -2455,15 +2573,36 @@ class stereoPhoto(object):
 
         return rangeX, rangeY, horsCadre
 
-    def changerModeleSiBordFranchi(self, pointImageGauche):
-        """Charge le modèle voisin si la position donnée sort du cadrage.
+    def changerModeleSiBordFranchi(self, pointImageGauche, coordCentre=None):
+        """Charge le modèle qui couvre la position donnée, si elle sort du cadrage.
 
         En hors-synchronisation, la position à tester est le centre de la vue
         et non la croix : c'est la vue qui se déplace.
+
+        Deux chemins, selon la distance parcourue. Le voisin immédiat, choisi
+        par l'orientation de la caméra, répond au déplacement continu qui
+        franchit les bords l'un après l'autre. Il répond faux à un saut de
+        plusieurs modèles, qui n'a pas de bord à franchir : la coordonnée
+        terrain, elle, nomme directement le modèle visé.
         """
         rangeX, rangeY, horsCadre = self.bordFranchi(pointImageGauche)
-        if horsCadre:
-            self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche)
+        if not horsCadre:
+            return
+
+        saut = coordCentre is not None and not coordSurUnModele(
+            self.currentParDict,
+            identifiantsVoisins(self.infoNeighbors),
+            coordCentre,
+        )
+        if saut:
+            # Même recherche que le bouton « Trouver la paire avec QGIS », pour
+            # que les deux ne puissent pas répondre deux modèles différents.
+            # Sans avertissement : le suivi est continu, un message par
+            # mouvement serait intenable.
+            self.chargerPaireAPosition(coordCentre)
+            return
+
+        self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche)
 
     def calculNextPairWithPos(self, rangeX, rangeY, qpoint):
         voisinDisponible = {

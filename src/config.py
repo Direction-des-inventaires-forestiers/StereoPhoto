@@ -23,6 +23,13 @@ PAR_DIRECTION_BUFFER_M = 500
 # Chevauchement minimal (ratio de la plus petite emprise) pour retenir un voisin haut/bas
 PAR_MIN_OVERLAP_RATIO = 0.05
 
+# Distance maximale (mètres) entre le centre de la vue et le centre de la photo
+# la plus proche pour que cette photo soit retenue. Le même nombre borne
+# l'emprise du canevas quand la recherche vient du bouton « Trouver la paire
+# avec QGIS » : au-delà, la vue couvre plus de terrain qu'une paire et son
+# centre ne désigne plus rien de précis.
+RECHERCHE_PAIRE_DISTANCE_MAX_M = 7500
+
 # Navigation (navigationQgsMapTool.py, stereoPhoto.py)
 
 # Comportement de navigation à l'ouverture d'une session :
@@ -55,6 +62,14 @@ NAVIGATION_ZONE_SURE_COTE_MIN_PX = 60
 # et un état de passage n'a pas à encombrer le bandeau. Seule une condition qui
 # tient encore après ce délai demande une action de l'utilisateur.
 NAVIGATION_ZONE_SURE_ALERTE_DELAI_MS = 1500
+
+# Délai (millisecondes) d'immobilité du canevas avant que le suivi hors
+# synchronisation décide s'il faut changer de modèle. Le recadrage des vues,
+# lui, reste immédiat à chaque mouvement. Un déplacement continu traverse
+# plusieurs paires : décider à chaque pas enchaînerait autant de chargements,
+# chacun arrêtant puis relançant les deux threads d'affichage. La décision est
+# donc prise une fois, à l'arrêt, sur la position atteinte.
+NAVIGATION_SUIVI_DELAI_MODELE_MS = 250
 
 # Délai maximal (millisecondes) d'attente de l'arrêt d'un thread d'affichage,
 # au changement de modèle ou à la fermeture. L'attente est bornée pour que

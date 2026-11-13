@@ -266,6 +266,47 @@ def get_neighbors_and_pairs(parID, parDict, direction_buffer=PAR_DIRECTION_BUFFE
     }
 
 
+def identifiantsVoisins(infoNeighbors):
+    """Identifiants des modèles adjacents, les quatre directions confondues.
+
+    `left` et `right` portent un seul candidat, `up` et `down` jusqu'à deux.
+    Les directions sans voisin donnent None, écarté ici.
+    """
+    identifiants = []
+
+    for direction in ("left", "right"):
+        candidat = infoNeighbors.get(direction)
+        if candidat and candidat[0]:
+            identifiants.append(candidat[0])
+
+    for direction in ("up", "down"):
+        for candidat in infoNeighbors.get(direction) or ():
+            if candidat and candidat[0]:
+                identifiants.append(candidat[0])
+
+    return identifiants
+
+
+def coordSurUnModele(parDict, identifiants, coord):
+    """Vrai si la coordonnée tombe dans l'emprise d'un des modèles nommés.
+
+    L'emprise est celle calculée par getParDict() : un rectangle axé, centré
+    sur la caméra et dimensionné par la focale et la hauteur de vol. Elle suit
+    donc la taille réelle des photos, là où une distance en mètres serait une
+    approximation fixe.
+    """
+    x, y = coord
+
+    for identifiant in identifiants:
+        bbox = parDict.get(identifiant)
+        if bbox is None:
+            continue
+        if bbox[2] <= x <= bbox[4] and bbox[3] <= y <= bbox[5]:
+            return True
+
+    return False
+
+
 def save_bbox_to_gpkg(bbox, gpkg_path, layer_name="bbox", crs_epsg=DONNEES_SCR_EPSG):
 
     if os.path.exists(gpkg_path):
