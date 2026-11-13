@@ -45,7 +45,9 @@ METHODES_DE_NAVIGATION = (
     "mouseMoveEvent",
     "wheelActionEvent",
     "setStartingView",
+    "suivreCanevasHorsSync",
     "recadrerVuesSurCanevas",
+    "deciderModeleApresSuivi",
     "keyboardZoom",
 )
 
