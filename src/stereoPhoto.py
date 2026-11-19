@@ -432,6 +432,9 @@ class stereoPhoto(object):
 
     # Retire le bouton de l'application dans QGIS
     def unload(self):
+        # D'abord : la fermeture a besoin de tout ce que la suite démonte.
+        self.fermerSessionAuDechargement()
+
         try:
             QgsProject.instance().cleared.disconnect(self.projetChange)
         except TypeError:
@@ -476,6 +479,57 @@ class stereoPhoto(object):
 
         self.journal.info("Extension déchargée")
         fermer_journal()
+
+    def fermerSessionAuDechargement(self):
+        """Ferme une session restée ouverte au déchargement de l'extension.
+
+        unload() ne fermait pas la session. Après un rechargement ou une
+        désactivation de l'extension, les fenêtres photo et l'outil de
+        navigation de l'instance déchargée restaient vivants, avec leurs filtres
+        d'événements sur le canevas et sur l'application : ils répondaient
+        encore au clavier et à la souris, avec l'ancien code, sur une instance à
+        moitié démontée. QGIS s'est arrêté sur un tel essai le 2026-11-19.
+
+        Même démolition que la fermeture du panneau, run() puis
+        optWindowClose(), sans la question sur les modifications en attente :
+        le déchargement peut venir de la fermeture de QGIS, qui pose sa propre
+        question, et unload() nomme ces modifications au journal. Chaque étape
+        est isolée : un échec ne doit pas empêcher le déchargement, et l'étape
+        suivante retire d'autant le risque d'une instance fantôme.
+        """
+        optWindow = getattr(self, "optWindow", None)
+        if optWindow is None:
+            # Aucune session : run() n'a pas ouvert le panneau, ou l'a refermé.
+            return
+
+        self.journal.info("Session ouverte au déchargement : fermeture")
+
+        # Le panneau fermé émet closeWindow, qui rappellerait optWindowClose()
+        # et sa question modale : la garde de réentrance l'écarte.
+        self.fermetureSessionEnCours = True
+        try:
+            etapes = []
+            if self.enableShow:
+                etapes.append(("vue courante", self.setLastView))
+            etapes += [
+                ("raccordement de la couche", self.rompreRaccordementCouche),
+                ("fenêtres de la session", self.closeAllSideWindows),
+                ("panneau des options", optWindow.close),
+                ("fenêtre de la couche", optWindow.vectorWindow.close),
+                ("ancrage du panneau", lambda: self.iface.removeDockWidget(optWindow)),
+            ]
+            for nom, etape in etapes:
+                try:
+                    etape()
+                except Exception:
+                    self.journal.exception(
+                        "Fermeture au déchargement : échec de l'étape « %s »", nom
+                    )
+        finally:
+            self.fermetureSessionEnCours = False
+            self.__dict__.pop("optWindow", None)
+
+        self.journal.info("Session fermée")
 
     # Initialisation de l'application et des variables
     # Connection entre les boutons du menu d'options (mOpt) et leurs fonctions attitrées

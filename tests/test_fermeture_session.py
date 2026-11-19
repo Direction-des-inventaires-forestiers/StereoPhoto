@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Test de la fermeture de la session de navigation.
 
-Deux défauts relevés à l'usage sont gardés ici.
+Trois défauts relevés à l'usage sont gardés ici.
 
 **Réentrance de `optWindowClose()`.** `optWindow.close()` déclenche le
 `closeEvent` du panneau, qui réémet `closeWindow`, lui-même raccordé à
@@ -15,7 +15,12 @@ aucun signal de `QgsProject` : changer de projet ne fermait rien, les vues
 photo restaient ouvertes sur un projet sans le SCR des photos, et le fichier de
 paramètres de la session n'était pas écrit.
 
-Les deux méthodes sont extraites du fichier source par analyse syntaxique, puis
+**Déchargement de l'extension pendant une session.** `unload()` ne fermait pas
+la session : après un rechargement, les fenêtres photo et l'outil de navigation
+de l'instance déchargée répondaient encore au clavier et à la souris, avec
+l'ancien code, et QGIS s'est arrêté sur un tel essai.
+
+Les méthodes sont extraites du fichier source par analyse syntaxique, puis
 exécutées avec des bouchons : aucune dépendance à QGIS ni à Qt n'est
 nécessaire.
 
@@ -518,6 +523,113 @@ def executer(dossier_source):
         "Raccordements de couche : chaque pose a sa rupture",
         echecs,
         raccordements_symetriques,
+    )
+
+    echecs += cas_dechargement(chemin_app)
+    return echecs
+
+
+class IfaceBouchon:
+    def __init__(self):
+        self.ancrages_retires = []
+
+    def removeDockWidget(self, panneau):
+        self.ancrages_retires.append(panneau)
+
+
+def cas_dechargement(chemin_app):
+    """Session restée ouverte au déchargement de l'extension.
+
+    unload() ne fermait pas la session : après un rechargement de l'extension,
+    les fenêtres photo et l'outil de navigation de l'instance déchargée
+    répondaient encore, avec l'ancien code. QGIS s'est arrêté sur un tel essai.
+    """
+    echecs = []
+
+    def monter_dechargement():
+        alertes = []
+        methodes, app, journal = monter(
+            chemin_app, alertes, ("fermerSessionAuDechargement", "optWindowClose")
+        )
+        app.iface = IfaceBouchon()
+        fermer_panneau = methodes["optWindowClose"]
+        # Le panneau réémet closeWindow à sa fermeture, comme son closeEvent.
+        app.optWindow = OptWindowBouchon(au_close=lambda: fermer_panneau(app))
+        app.actionMainMenu = ActionBouchon(True)
+        return methodes["fermerSessionAuDechargement"], app, journal
+
+    def session_fermee():
+        fermer, app, journal = monter_dechargement()
+        panneau = app.optWindow
+        app.enableShow = True
+        fermer(app)
+
+        assert "closeAllSideWindows" in app.appels, "fenêtres photo laissées"
+        assert "rompreRaccordementCouche" in app.appels, "couche restée raccordée"
+        assert app.vues_memorisees == 1, "vue courante non mémorisée"
+        assert panneau.fermetures == 1 and panneau.vectorWindow.fermetures == 1, (
+            "panneau ou fenêtre de la couche laissés ouverts"
+        )
+        assert app.iface.ancrages_retires == [panneau], "panneau resté ancré"
+        assert not hasattr(app, "optWindow"), "la session se dit encore ouverte"
+        assert "demanderSortEditions" not in app.appels, (
+            "question modale posée au déchargement"
+        )
+        assert app.fermetureSessionEnCours is False, "garde de réentrance restée levée"
+
+    verifier(
+        "Déchargement : session ouverte fermée, sans dialogue", echecs, session_fermee
+    )
+
+    def sans_session():
+        fermer, app, journal = monter_dechargement()
+        del app.optWindow
+        fermer(app)
+        assert not app.appels, "démolition sans session : %s" % app.appels
+
+    verifier("Déchargement sans session : rien ne se produit", echecs, sans_session)
+
+    def etape_en_echec():
+        fermer, app, journal = monter_dechargement()
+        app.enableShow = True
+        app.setLastView_leve = True
+        fermer(app)
+        assert "closeAllSideWindows" in app.appels, (
+            "un échec de la mémorisation a arrêté la fermeture"
+        )
+        assert not hasattr(app, "optWindow"), "la session se dit encore ouverte"
+        assert any(niveau == "exception" for niveau, _ in journal.messages), (
+            "l'échec n'est pas consigné au journal"
+        )
+
+    verifier(
+        "Déchargement : une étape en échec n'arrête pas la suite",
+        echecs,
+        etape_en_echec,
+    )
+
+    def appel_en_tete():
+        arbre = ast.parse(io.open(chemin_app, encoding="utf-8").read())
+        classe = next(
+            n
+            for n in ast.walk(arbre)
+            if isinstance(n, ast.ClassDef) and n.name == "stereoPhoto"
+        )
+        unload = next(
+            n
+            for n in classe.body
+            if isinstance(n, ast.FunctionDef) and n.name == "unload"
+        )
+        premier = unload.body[0]
+        assert (
+            isinstance(premier, ast.Expr)
+            and isinstance(premier.value, ast.Call)
+            and isinstance(premier.value.func, ast.Attribute)
+            and premier.value.func.attr == "fermerSessionAuDechargement"
+        ), "unload() ne ferme pas la session avant de démonter le reste"
+
+    verifier(
+        "Garde permanente : unload() ferme d'abord la session", echecs, appel_en_tete
     )
 
     return echecs
