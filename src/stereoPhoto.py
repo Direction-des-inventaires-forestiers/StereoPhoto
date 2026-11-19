@@ -1142,6 +1142,39 @@ class stereoPhoto(object):
             self.loadNewPair()
         return True
 
+    def ouvrirSurCanevas(self):
+        """Choisit la paire d'ouverture sous le centre du canevas de QGIS.
+
+        L'ouverture reprenait la paire et la position enregistrées à la
+        fermeture précédente : le photo-interprète qui venait de se placer sur
+        ses entités dans QGIS se retrouvait ailleurs, à 13 km le 2026-11-19.
+        La navigation ouvre maintenant là où est le canevas, à son échelle, par
+        la même recherche que le bouton « Trouver la paire avec QGIS », pour
+        que les deux répondent toujours la même paire.
+
+        La position enregistrée reste le repli, sous les mêmes conditions que
+        le bouton : canevas trop large pour que son centre désigne une paire,
+        ou aucune paire assez proche. Rend vrai si le canevas a été retenu.
+        """
+        etendue = self.canvas.extent()
+        if max(etendue.width(), etendue.height()) >= RECHERCHE_PAIRE_DISTANCE_MAX_M:
+            self.journal.info(
+                "Canevas de plus de %d m : ouverture sur la dernière position",
+                RECHERCHE_PAIRE_DISTANCE_MAX_M,
+            )
+            return False
+
+        centre = etendue.center()
+        if not self.chargerPaireAPosition((centre.x(), centre.y())):
+            self.journal.info(
+                "Aucune paire sous le centre du canevas : ouverture sur la "
+                "dernière position"
+            )
+            return False
+
+        self.journal.info("Ouverture sur le canevas, paire %s", self.leftParID)
+        return True
+
     def createGraphicsWindows(self):
 
         # Première opération qui transforme des coordonnées de
@@ -1195,6 +1228,10 @@ class stereoPhoto(object):
             Qt.RoundJoin,
         )
         self.selectionPen.setCosmetic(True)
+
+        # Avant enableShow : chargerPaireAPosition() ne fait alors que choisir
+        # la paire, et le chargement ci-dessous l'ouvre une seule fois.
+        self.ouvrirSurCanevas()
 
         self.enableShow = True
         self.optWindow.ui.pushButtonCloseWindow.setEnabled(True)
