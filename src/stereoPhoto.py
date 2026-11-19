@@ -545,6 +545,9 @@ class stereoPhoto(object):
 
             self.optWindow = optionWindow(self.iface)
             self.navigMapTool = navigationMapTool(self.canvas, self.iface)
+            # Le défilement en bordure s'arrête à la limite du bloc de photos,
+            # que seule l'extension connaît.
+            self.navigMapTool.limiterPas = self.limiterPasDefilement
             # Outil de l'état hors-synchronisation : posé sur le canevas par
             # windowHandler("qgis") là où l'outil était retiré.
             self.horsSyncMapTool = horsSyncMapTool(self.canvas)
@@ -2804,6 +2807,55 @@ class stereoPhoto(object):
             "L": bool(self.currentLeftID),
             "R": bool(self.currentRightID),
         }
+
+    def limiterPasDefilement(self, dx, dy):
+        """Pas de défilement en bordure, retenu à la limite du bloc de photos.
+
+        Posée sur l'outil de navigation, qui l'appelle avant chaque pas du
+        curseur libre. Au-delà du dernier modèle, rien ne se charge : le
+        défilement continuait dans le vide, et la vue 3D n'avait plus rien à
+        montrer. Chaque composante du pas est donc éprouvée à part, sur la
+        position que la croix aurait après elle : si elle l'éloigne davantage
+        du cadrage, au-delà de la marge de 2 %, vers un bord sans voisin qui
+        couvre cette position, elle est annulée. L'autre composante reste, et le défilement glisse le long
+        du bord. Vers un bord qui a un voisin, le pas passe : c'est lui qui
+        déclenche le changement de paire.
+
+        Rend le pas (dx, dy), éventuellement réduit.
+        """
+        if self.isLoadingPair or not self.enableShow or self.horsSynchronisation:
+            return dx, dy
+        souris = self.navigMapTool.currentMouseCoord
+        if souris is None or self.cursorAltitude is None:
+            return dx, dy
+
+        def depassement(coord):
+            px, py = self.leftPictureManager.coordToPixel(coord, self.cursorAltitude)
+            point = QPointF(px, py)
+            rangeX, rangeY, horsCadre = self.bordFranchi(point)
+            if not horsCadre:
+                return 0.0, False
+            exces = (
+                max(0.0, rangeX[0] - px)
+                + max(0.0, px - rangeX[1])
+                + max(0.0, rangeY[0] - py)
+                + max(0.0, py - rangeY[1])
+            )
+            # Même décision que le changement de paire : un voisin qui ne
+            # couvre pas la position ne sera pas chargé, le pas est retenu.
+            sansVoisin = self.directionCouvrante(rangeX, rangeY, point, coord) is None
+            return exces, sansVoisin
+
+        base = (souris.x(), souris.y())
+        excesBase, _ = depassement(base)
+        pas = [dx, dy]
+        for axe, essai in enumerate(((dx, 0.0), (0.0, dy))):
+            if essai == (0.0, 0.0):
+                continue
+            exces, sansVoisin = depassement((base[0] + essai[0], base[1] + essai[1]))
+            if sansVoisin and exces > excesBase:
+                pas[axe] = 0.0
+        return pas[0], pas[1]
 
     def identifiantsDirection(self, direction):
         """Modèles que findNextPair() chargerait dans cette direction."""

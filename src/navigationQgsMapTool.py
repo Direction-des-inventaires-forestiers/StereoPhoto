@@ -94,6 +94,11 @@ class navigationMapTool(QgsMapTool):
         self.minuterieDefilement.setInterval(NAVIGATION_DEFILEMENT_INTERVALLE_MS)
         self.minuterieDefilement.timeout.connect(self.defilerEnBordure)
 
+        # Réduit un pas de défilement avant qu'il soit appliqué : posée par
+        # stereoPhoto, qui connaît la limite du bloc de photos. None : aucun
+        # bornage, l'outil restant utilisable seul.
+        self.limiterPas = None
+
         self.rubberBand = QgsRubberBand(
             self.canvas, QgsWkbTypes.GeometryType.LineGeometry
         )
@@ -396,6 +401,10 @@ class navigationMapTool(QgsMapTool):
         apres = self.toMapCoordinates(cible)
         dx = apres.x() - avant.x()
         dy = apres.y() - avant.y()
+        if self.limiterPas is not None:
+            # La minuterie continue de tourner sur un pas annulé : le curseur
+            # qui longe la limite du bloc reprend dès qu'une direction s'ouvre.
+            dx, dy = self.limiterPas(dx, dy)
         if dx == 0 and dy == 0:
             return
 

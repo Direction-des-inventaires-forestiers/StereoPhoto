@@ -247,6 +247,7 @@ class Outil:
         self.lastEmittedCoord = None
         self.currentMouseCoord = None
         self.lastMousePos = None
+        self.limiterPas = None
 
     def toMapCoordinates(self, pixel):
         return self.canvas.versCarte(pixel)
@@ -387,6 +388,36 @@ def cas_pas(constantes):
 
     noter(echecs, "entrée dans la bande, puis retour en zone sûre", verifier_entree)
 
+    # Limite du bloc : un pas annulé ne bouge rien, un pas réduit glisse.
+    def verifier_pas_annule():
+        outil = Outil()
+        outil.limiterPas = lambda dx, dy: (0.0, 0.0)
+        Curseur.position = Point(0, 300)
+        outil.minuterieDefilement.start()
+        outil.defilerEnBordure()
+        assert not outil.journal, "mouvement malgré un pas annulé : %s" % outil.journal
+        assert outil.minuterieDefilement.isActive(), (
+            "minuterie arrêtée sur un pas annulé"
+        )
+
+    noter(echecs, "limite du bloc : pas annulé, minuterie gardée", verifier_pas_annule)
+
+    def verifier_pas_reduit():
+        outil = Outil()
+        outil.limiterPas = lambda dx, dy: (dx, 0.0)
+        Curseur.position = Point(0, 0)
+        avant = outil.canvas.center()
+        outil.defilerEnBordure()
+        apres = outil.canvas.center()
+        assert apres.x() < avant.x(), "la composante libre n'a pas avancé"
+        assert apres.y() == avant.y(), "la composante bloquée a avancé"
+
+    noter(
+        echecs,
+        "limite du bloc : le défilement glisse le long du bord",
+        verifier_pas_reduit,
+    )
+
     return echecs
 
 
@@ -521,6 +552,144 @@ def cas_vues(chemin_app):
     noter(echecs, "chargement de paire : les vues ne bougent pas", verifier_chargement)
 
     echecs += cas_changement_libre(chemin_app)
+    echecs += cas_limite_bloc(chemin_app)
+    return echecs
+
+
+def cas_limite_bloc(chemin_app):
+    """Le pas est retenu vers un bord sans voisin, et seulement là."""
+    echecs = []
+    orientation = os.path.join(os.path.dirname(chemin_app), "orientationModele.py")
+    espaceOrientation = {}
+    exec(
+        compile(io.open(orientation, encoding="utf-8").read(), orientation, "exec"),
+        espaceOrientation,
+    )
+    # coordSurUnModele() est extraite seule : gestionDossier importe GDAL et
+    # QGIS, absents du banc.
+    gestion = os.path.join(os.path.dirname(chemin_app), "gestionDossier.py")
+    fonction = next(
+        n
+        for n in lire_arbre(gestion).body
+        if isinstance(n, ast.FunctionDef) and n.name == "coordSurUnModele"
+    )
+    espaceGestion = {}
+    exec(
+        compile(ast.Module(body=[fonction], type_ignores=[]), gestion, "exec"),
+        espaceGestion,
+    )
+    espace = {
+        "QPointF": Point,
+        "math": __import__("math"),
+        "directionProchainModele": espaceOrientation["directionProchainModele"],
+        "coordSurUnModele": espaceGestion["coordSurUnModele"],
+        "PAR_CAMERA_ORIENTATION_TOLERANCE_DEG": 20,
+    }
+    methodes = extraire_methodes(
+        chemin_app,
+        "stereoPhoto",
+        (
+            "limiterPasDefilement",
+            "bordFranchi",
+            "voisinsDisponibles",
+            "identifiantsDirection",
+            "directionCouvrante",
+            "paireCouvrante",
+        ),
+        espace,
+    )
+
+    class App(Application):
+        pass
+
+    for nom, fonction in methodes.items():
+        setattr(App, nom, fonction)
+
+    def monter(voisins):
+        app = App()
+        app.horsSynchronisation = False
+        app.leftPictureManager.kappa = 0.0
+        # Cadrage de 4000 px de côté : marge de 2 %, soit 80 px.
+        app.realCropValueLeft = (0, 0, 4000, 4000)
+        app.leftPicSize = (4000, 4000)
+        app.currentUpID = app.currentDownID = bool(voisins)
+        app.currentLeftID = app.currentRightID = bool(voisins)
+        # Emprises (centre x, centre y, xmin, ymin, xmax, ymax). « proche »
+        # couvre le terrain au nord de la croix, « loin » est décalé de 10 km.
+        # Chaque voisin forme sa paire avec une photo de même emprise.
+        app.currentParDict = {
+            "proche": (300000, 5401500, 299000, 5400500, 301000, 5402500),
+            "proche_d": (300000, 5401500, 299000, 5400500, 301000, 5402500),
+            "loin": (310000, 5401500, 309000, 5400500, 311000, 5402500),
+            "loin_d": (310000, 5401500, 309000, 5400500, 311000, 5402500),
+        }
+        app.voisinagePhoto = lambda photo: {
+            "leftPic": (None, 0.0),
+            "rightPic": (photo + "_d", 0.0),
+        }
+        entree = (voisins, 0.5, 0.0) if voisins else None
+        app.infoNeighbors = {
+            "left": entree,
+            "right": entree,
+            "up": [entree] if voisins else [],
+            "down": [entree] if voisins else [],
+        }
+        app.navigMapTool = type("Outil", (), {})()
+        # Pixel (2000, 60) : 20 px au-delà de la marge du haut de l'image.
+        app.navigMapTool.currentMouseCoord = Point(300000.0, 5400970.0)
+        return app
+
+    def verifier(voisins, dx, dy, attendu):
+        obtenu = monter(voisins).limiterPasDefilement(dx, dy)
+        assert obtenu == attendu, "attendu %s, obtenu %s" % (attendu, obtenu)
+
+    for libelle, voisins, pas, attendu in (
+        (
+            "sans voisin : le pas vers l'extérieur est retenu",
+            None,
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ),
+        (
+            "sans voisin : le retour vers l'image passe",
+            None,
+            (0.0, -10.0),
+            (0.0, -10.0),
+        ),
+        (
+            "sans voisin : le long du bord, le pas passe",
+            None,
+            (10.0, 10.0),
+            (10.0, 0.0),
+        ),
+        (
+            "avec voisin : le pas passe et charge la paire",
+            "proche",
+            (0.0, 10.0),
+            (0.0, 10.0),
+        ),
+        (
+            "voisin qui ne couvre pas la position : pas retenu",
+            "loin",
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ),
+    ):
+        noter(
+            echecs,
+            libelle,
+            lambda voisins=voisins, pas=pas, attendu=attendu: verifier(
+                voisins, *pas, attendu
+            ),
+        )
+
+    def verifier_branchement():
+        texte = ast.unparse(lire_arbre(chemin_app))
+        assert "navigMapTool.limiterPas = self.limiterPasDefilement" in texte, (
+            "la limite du bloc n'est plus posée sur l'outil"
+        )
+
+    noter(echecs, "limite du bloc posée sur l'outil", verifier_branchement)
     return echecs
 
 
