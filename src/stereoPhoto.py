@@ -90,6 +90,7 @@ from .drawFunction import calculatePolygon
 from . import editionOutils
 from . import raccourcisClavier
 from . import editionVecteur
+from . import confinementCurseur
 from .navigationQgsMapTool import navigationMapTool
 from .horsSyncQgsMapTool import horsSyncMapTool
 from .ui_widgetStereoPhoto import CHEMIN_PARAMETRES, optionWindow
@@ -443,6 +444,11 @@ class stereoPhoto(object):
         # cours de démolition. Au rechargement de l'extension, les instances
         # s'empilent sur le même canevas.
         self.minuterieModele.stop()
+
+        # Le confinement du curseur est un état du système, qui survivrait à
+        # l'extension : il est levé ici quel que soit l'état de l'outil.
+        confinementCurseur.liberer()
+
         try:
             self.canvas.extentsChanged.disconnect(self.suivreCanevasHorsSync)
         except TypeError:
@@ -656,6 +662,7 @@ class stereoPhoto(object):
         self.navigMapTool.mouseClicked.connect(self.mousePressEvent)
         self.navigMapTool.wheelActivate.connect(self.wheelActionEvent)
         self.navigMapTool.mouseMoved.connect(self.mouseMoveEvent)
+        self.navigMapTool.defilementBordure.connect(self.deplacerVuesEnBordure)
         self.navigMapTool.keybordSignal.connect(self.keyboardHandler)
 
         self.horsSyncMapTool.retourSynchronise.connect(self.retourNavigationPhoto)
@@ -1287,14 +1294,23 @@ class stereoPhoto(object):
 
         self.setInitialCursorAltitude()
         self.setBaseTransform()
-        self.setStartingView()
 
-        if not self.horsSynchronisation:
-            # Hors synchronisation, le canevas commande et les vues suivent :
-            # le repousser ici défairait le déplacement que le photo-interprète
-            # vient de faire, et le recadrage qui en découle rappellerait ce
-            # chargement.
-            self.setExtent2Canvas()
+        if (
+            ignoreMapTool
+            and self.navigMapTool.curseurLibre
+            and not self.horsSynchronisation
+        ):
+            # Changement de paire en curseur libre : voir la méthode.
+            self.recadrerApresChangementLibre()
+        else:
+            self.setStartingView()
+
+            if not self.horsSynchronisation:
+                # Hors synchronisation, le canevas commande et les vues
+                # suivent : le repousser ici défairait le déplacement que le
+                # photo-interprète vient de faire, et le recadrage qui en
+                # découle rappellerait ce chargement.
+                self.setExtent2Canvas()
 
         if ignoreMapTool:
             # Le chargement vient de la navigation elle-même : on remet l'outil
@@ -1840,6 +1856,23 @@ class stereoPhoto(object):
             return
 
         self.navigMapTool.curseurLibre = actif
+        if not actif:
+            self.navigMapTool.arreterDefilement()
+        elif (
+            self.navigMapTool.navigationActive
+            and self.enableShow
+            and not self.horsSynchronisation
+        ):
+            # En navigation synchronisée, le canevas ne se recentre qu'au piège
+            # à souris : son centre et celui des vues sont décalés de toute la
+            # course parcourue depuis. Le curseur libre conservait ce décalage,
+            # et la croix atteignait le bord des vues bien avant que le curseur
+            # atteigne la bande du canevas. Le canevas est donc recentré sur
+            # les vues, et le curseur amené au centre, sous la croix.
+            self.setExtent2Canvas()
+            self.navigMapTool.ramenerCurseurAuCentre()
+        # Confinement au canevas posé ou levé selon le nouveau comportement.
+        self.navigMapTool.majConfinement()
         self.journal.info(
             "Comportement de navigation : %s",
             "le curseur se déplace sur les photos"
@@ -2459,6 +2492,99 @@ class stereoPhoto(object):
 
         if self.traceEnCours and self.enableDraw and self.outilDeTraceActif():
             self.editCurrentWorkingLine()
+
+    def recadrerApresChangementLibre(self):
+        """Cadre la nouvelle paire en curseur libre : canevas, zoom et croix gardés.
+
+        Appelée par loadNewPair() au changement de paire déclenché par la
+        navigation en curseur libre, à la place de setStartingView() et de
+        setExtent2Canvas().
+
+        setStartingView() reprend la position mémorisée, qui est le centre des
+        vues. En navigation synchronisée la croix y est, donc sur le bord
+        partagé avec le voisin. En curseur libre, la croix est au bord et le
+        centre des vues à une demi-vue en retrait : sur une vue dézoomée, ce
+        centre tombait hors de la nouvelle photo, setStartingView() se repliait
+        sur setCenterView(), et la vue repartait au centre de l'image avec le
+        zoom par défaut, le canevas sautant à sa suite. Constaté le 2026-11-19
+        à l'échelle 0,056.
+
+        Le canevas ne bouge pas, et les vues gardent l'échelle courante en se
+        centrant sur lui, même si ce centre déborde de la nouvelle photo : le
+        curseur désigne ainsi le même terrain avant et après le chargement, et
+        la croix y est replacée sans attendre le mouvement suivant.
+        """
+        alt = self.cursorAltitude
+        centre = self.canvas.center()
+        coord = (centre.x(), centre.y())
+        pxL, pyL = self.leftPictureManager.coordToPixel(coord, alt)
+        pxR, pyR = self.rightPictureManager.coordToPixel(coord, alt)
+        self.graphWindowLeft.custom_centerOn(
+            self.graphWindowLeft.imageRoot.mapToScene(QPointF(pxL, pyL)),
+            self.currentScale,
+            forceGroupCall=True,
+            recentrerCroix=False,
+        )
+        self.graphWindowRight.custom_centerOn(
+            self.graphWindowRight.imageRoot.mapToScene(QPointF(pxR, pyR)),
+            self.currentScale,
+            forceGroupCall=True,
+            recentrerCroix=False,
+        )
+
+        souris = self.navigMapTool.currentMouseCoord
+        if souris is None:
+            return
+        coordSouris = (souris.x(), souris.y())
+        pxL, pyL = self.leftPictureManager.coordToPixel(coordSouris, alt)
+        pxR, pyR = self.rightPictureManager.coordToPixel(coordSouris, alt)
+        self.endDrawPointLeft = QPointF(pxL, pyL)
+        self.endDrawPointRight = QPointF(pxR, pyR)
+        self.graphWindowLeft.placerCroix(
+            self.graphWindowLeft.imageRoot.mapToScene(self.endDrawPointLeft)
+        )
+        self.graphWindowRight.placerCroix(
+            self.graphWindowRight.imageRoot.mapToScene(self.endDrawPointRight)
+        )
+
+    def deplacerVuesEnBordure(self, dx, dy):
+        """Recadre les deux vues après un pas de défilement du canevas.
+
+        Mode curseur libre, bande de marge (D-31). Les vues sont centrées sur
+        le centre du canevas, qui vient d'avancer du pas (dx, dy) : le passage
+        en curseur libre a fait coïncider les deux centres, et ils coïncident
+        ensuite à chaque pas. C'est mouseMoveEvent(), appelé juste après par
+        l'outil, qui replace la croix et évalue le bord de 2 % du changement de
+        paire.
+
+        Le pas n'est pas ajouté au centre des vues relu sur elles-mêmes : cette
+        relecture passe par le pixel central du viewport, arrondi, et par un
+        défilement de vue arrondi au pixel entier. Le biais, toujours de même
+        sens, s'additionnait d'un pas à l'autre : 190 px de vue d'écart entre
+        le canevas et les vues après 100 pas, mesurés le 2026-11-19. Le centre
+        du canevas est exact, il n'accumule rien.
+        """
+        if self.isLoadingPair or not self.enableShow:
+            return
+        if self.cursorAltitude is None or not hasattr(self, "graphWindowLeft"):
+            return
+
+        centre = self.canvas.center()
+        coordCible = (centre.x(), centre.y())
+
+        pxL, pyL = self.leftPictureManager.coordToPixel(coordCible, self.cursorAltitude)
+        pxR, pyR = self.rightPictureManager.coordToPixel(
+            coordCible, self.cursorAltitude
+        )
+        scenePointL = self.graphWindowLeft.imageRoot.mapToScene(QPointF(pxL, pyL))
+        scenePointR = self.graphWindowRight.imageRoot.mapToScene(QPointF(pxR, pyR))
+
+        self.graphWindowLeft.custom_centerOn(
+            scenePointL, self.currentScale, recentrerCroix=False
+        )
+        self.graphWindowRight.custom_centerOn(
+            scenePointR, self.currentScale, recentrerCroix=False
+        )
 
     def wheelActionEvent(self, direction, modifier, mousePos):
         if self.isLoadingPair:

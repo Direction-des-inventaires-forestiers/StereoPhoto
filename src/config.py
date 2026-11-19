@@ -63,6 +63,17 @@ NAVIGATION_ZONE_SURE_COTE_MIN_PX = 60
 # tient encore après ce délai demande une action de l'utilisateur.
 NAVIGATION_ZONE_SURE_ALERTE_DELAI_MS = 1500
 
+# Défilement en bordure, en mode curseur libre (D-31) : la bande de marge qui
+# entoure la zone sûre fait défiler le canevas et les deux vues tant que le
+# curseur s'y trouve. Le curseur, confiné au canevas, y bute sans être ramené
+# au centre. La vitesse (pixels de canevas par seconde) croît avec la
+# profondeur dans la bande, nulle à la frontière de la zone sûre, maximale au
+# bord du canevas. Une minuterie porte le défilement quand la souris est
+# immobile dans la bande : sans elle, rien ne bougerait faute d'événement de
+# mouvement. Valeurs à confirmer à la DIF aux tests manuels.
+NAVIGATION_DEFILEMENT_VITESSE_MAX_PX_S = 800
+NAVIGATION_DEFILEMENT_INTERVALLE_MS = 30
+
 # Délai (millisecondes) d'immobilité du canevas avant que le suivi hors
 # synchronisation décide s'il faut changer de modèle. Le recadrage des vues,
 # lui, reste immédiat à chaque mouvement. Un déplacement continu traverse

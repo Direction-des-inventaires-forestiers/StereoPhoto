@@ -561,7 +561,9 @@ def casGardesPermanentes(chemin_app):
             "loadNewPair n'appelle plus setExtent2Canvas : le canevas ne "
             "suivrait plus la paire en navigation synchronisée",
         )
-        sousCondition = []
+        # Ensemble et non liste : un appel placé sous deux conditions
+        # imbriquées sur horsSynchronisation ne compte qu'une fois.
+        sousCondition = set()
         for noeud in ast.walk(loadNewPair):
             if not isinstance(noeud, ast.If):
                 continue
@@ -570,8 +572,8 @@ def casGardesPermanentes(chemin_app):
             }
             if "horsSynchronisation" not in nomsTestes:
                 continue
-            sousCondition.extend(
-                n
+            sousCondition.update(
+                id(n)
                 for n in ast.walk(noeud)
                 if isinstance(n, ast.Attribute) and n.attr == "setExtent2Canvas"
             )

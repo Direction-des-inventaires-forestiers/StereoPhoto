@@ -26,6 +26,8 @@ Deux comportements de navigation, et un troisième état.
 
 **Le curseur se déplace sur les photos**, qui restent fixes. Le bouton **Débarrer le curseur** de la barre d'outils, ou la touche `C`, bascule d'un comportement à l'autre en cours de session.
 
+Dans ce comportement, le curseur n'est jamais ramené au centre, mais il reste dans le canevas : il ne glisse ni vers les vues photo ni hors de QGIS. Une bande en bordure du canevas fait défiler la carte et les deux vues tant que le curseur s'y trouve, d'autant plus vite qu'il est près du bord, et la croix reste sous le curseur. Quand la croix atteint la bordure de 2 % des images, la paire suivante se charge. Au passage dans ce comportement, le curseur est amené au centre du canevas, sous la croix. Pour atteindre un outil ou un panneau de QGIS, `Échap` passe hors synchronisation et libère le curseur ; un dialogue qui s'ouvre ou une autre application qui prend la main le libèrent aussi.
+
 **Hors synchronisation.** `Échap` quitte les photos pour QGIS. Les deux vues restent affichées et suivent le canevas, mais ne le commandent plus :
 
 - la roulette zoome, au lieu de régler la parallaxe ;
