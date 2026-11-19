@@ -1020,14 +1020,18 @@ class stereoPhoto(object):
         self.optWindow.ParamDict["position"]["altitude"] = float(self.cursorAltitude)
         self.optWindow.ParamDict["position"]["scale"] = float(scaleStore)
 
-    def findNextPair(self, ori):
-        if not self.horsSynchronisation:
-            self.navigMapTool.deactivateMapTool()
-        self.setLastView()
+    def findNextPair(self, ori, paire=None):
+        """Charge le modèle voisin dans la direction `ori`.
 
+        `paire`, quand l'appelant l'a établie par paireCouvrante(), est la
+        paire (gauche, droite) à charger ; sinon la paire est déduite des
+        voisins, comme dans le code d'origine.
+        """
         secondID = None
         newID = None
-        if ori == "L":
+        if paire is not None:
+            newID, secondID = paire
+        elif ori == "L":
             newID = self.infoNeighbors["left"][0]
         elif ori == "R":
             newID = self.infoNeighbors["right"][0]
@@ -1064,9 +1068,15 @@ class stereoPhoto(object):
             else:
                 newID = self.infoNeighbors["up"][0][0]
 
-        # Orientation inconnue ou voisin absent : aucune paire à charger
+        # Orientation inconnue ou voisin absent : aucune paire à charger. Le
+        # test précède la désactivation de l'outil, qui sortait ici sans être
+        # réactivé et laissait la navigation sans réponse.
         if newID is None:
             return
+
+        if not self.horsSynchronisation:
+            self.navigMapTool.deactivateMapTool()
+        self.setLastView()
 
         self.setPairWithPARId(newID, secondID)
 
@@ -2540,7 +2550,9 @@ class stereoPhoto(object):
         # Un tracé en cours interdit le changement de modèle : la géométrie
         # serait coupée en deux par le chargement.
         if not self.traceEnCours and horsCadre:
-            self.calculNextPairWithPos(rangeX, rangeY, self.endDrawPointLeft)
+            self.calculNextPairWithPos(
+                rangeX, rangeY, self.endDrawPointLeft, coordinate
+            )
 
             return
 
@@ -2784,17 +2796,95 @@ class stereoPhoto(object):
 
         self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche)
 
-    def calculNextPairWithPos(self, rangeX, rangeY, qpoint):
-        voisinDisponible = {
+    def voisinsDisponibles(self):
+        """Par direction de la photo, vrai si un modèle voisin existe."""
+        return {
             "U": bool(self.currentUpID),
             "D": bool(self.currentDownID),
             "L": bool(self.currentLeftID),
             "R": bool(self.currentRightID),
         }
 
-        # La table de correspondance bord franchi -> modèle voisin, qui dépend
-        # de l'orientation de la caméra, vit dans orientationModele.py : c'est
-        # la seule pièce de cette décision qui se vérifie sans QGIS.
+    def identifiantsDirection(self, direction):
+        """Modèles que findNextPair() chargerait dans cette direction."""
+        if direction == "L":
+            candidats = [self.infoNeighbors.get("left")]
+        elif direction == "R":
+            candidats = [self.infoNeighbors.get("right")]
+        else:
+            cle = "up" if direction == "U" else "down"
+            candidats = list(self.infoNeighbors.get(cle) or ())
+        return [c[0] for c in candidats if c and c[0]]
+
+    def voisinagePhoto(self, identifiant):
+        """Voisinage d'une photo, retenu : il ne dépend que du dossier.
+
+        Le choix de la paire voisine peut le demander à chaque mouvement tant
+        que la croix est hors du cadrage, et get_neighbors_and_pairs() parcourt
+        tout le dossier.
+        """
+        cle = (id(self.currentParDict), identifiant)
+        cache = self.__dict__.setdefault("cacheVoisinage", {})
+        if cle not in cache:
+            cache[cle] = get_neighbors_and_pairs(identifiant, self.currentParDict)
+        return cache[cle]
+
+    def paireCouvrante(self, direction, coord):
+        """Paire stéréo voisine dont les deux photos couvrent la position.
+
+        Rend (gauche, droite), ou None. Les candidates sont les photos
+        voisines dans la direction, chacune avec sa voisine de ligne de part et
+        d'autre, sous la convention de setPairWithPARId() : la photo à gauche,
+        sa voisine `rightPic` à droite. Parmi les paires qui couvrent la
+        position, la plus proche par le milieu des centres de photos est
+        retenue.
+
+        La paire était formée de la photo voisine la plus à l'ouest, qu'elle
+        couvre la position ou non : vers le bas depuis q16033_159, la croix en
+        x 377 798 donnait 058/059, alors que 058 s'arrête en x 377 147 et que
+        c'est 059/060 qui la couvrait. setStartingView() se repliait alors sur
+        le centre de l'image et le zoom par défaut. Constaté le 2026-11-19.
+        """
+        meilleure = None
+        for photo in self.identifiantsDirection(direction):
+            voisinage = self.voisinagePhoto(photo)
+            options = []
+            if voisinage["rightPic"][0]:
+                options.append((photo, voisinage["rightPic"][0]))
+            if voisinage["leftPic"][0]:
+                options.append((voisinage["leftPic"][0], photo))
+            for gauche, droite in options:
+                if not (
+                    coordSurUnModele(self.currentParDict, [gauche], coord)
+                    and coordSurUnModele(self.currentParDict, [droite], coord)
+                ):
+                    continue
+                mx = (
+                    self.currentParDict[gauche][0] + self.currentParDict[droite][0]
+                ) / 2
+                my = (
+                    self.currentParDict[gauche][1] + self.currentParDict[droite][1]
+                ) / 2
+                distance = math.hypot(coord[0] - mx, coord[1] - my)
+                if meilleure is None or distance < meilleure[0]:
+                    meilleure = (distance, (gauche, droite))
+        return None if meilleure is None else meilleure[1]
+
+    def directionCouvrante(self, rangeX, rangeY, qpoint, coord=None):
+        """Direction du modèle à charger, ou None.
+
+        La table de correspondance bord franchi -> modèle voisin, qui dépend de
+        l'orientation de la caméra, vit dans orientationModele.py : c'est la
+        seule pièce de cette décision qui se vérifie sans QGIS.
+
+        Avec `coord`, la position terrain visée, le voisin n'est retenu que si
+        une paire voisine la couvre de ses deux photos (paireCouvrante()). Les bords franchis sont examinés l'un après l'autre : à
+        un coin du bloc, un bord sans voisin était sauté et le bord suivant
+        chargeait un voisin qui ne couvrait pas la position. setStartingView()
+        se repliait alors sur le centre de l'image et le zoom par défaut.
+        Constaté le 2026-11-19 au coin sud-est du bloc, en navigation
+        synchronisée.
+        """
         direction = directionProchainModele(
             math.degrees(self.leftPictureManager.kappa),
             PAR_CAMERA_ORIENTATION_TOLERANCE_DEG,
@@ -2802,11 +2892,20 @@ class stereoPhoto(object):
             qpoint.y(),
             rangeX,
             rangeY,
-            voisinDisponible,
+            self.voisinsDisponibles(),
         )
+        if direction is None or coord is None:
+            return direction
+        if self.paireCouvrante(direction, coord) is None:
+            return None
+        return direction
 
-        if direction is not None:
-            self.findNextPair(direction)
+    def calculNextPairWithPos(self, rangeX, rangeY, qpoint, coord=None):
+        direction = self.directionCouvrante(rangeX, rangeY, qpoint, coord)
+        if direction is None:
+            return
+        paire = None if coord is None else self.paireCouvrante(direction, coord)
+        self.findNextPair(direction, paire)
 
     # --- Gestes d'édition ---------------------------------------------------
     #
