@@ -14,14 +14,19 @@ Dans les deux cas, setStartingView() se repliait sur le centre de l'image et le
 zoom par défaut. La paire est maintenant choisie pour que ses deux photos
 couvrent la position, et rien ne se charge si aucune ne la couvre.
 
-Trois familles de cas :
+Cinq familles de cas :
 
 1. `calculNextPairWithPos()` : une paire voisine qui couvre la position est
    chargée, une qui ne la couvre pas ne l'est pas.
 2. `paireCouvrante()` : le constat du 2026-11-19, sur les emprises du dossier.
-3. Garde permanente, par analyse syntaxique : `findNextPair()` ne désactive
+3. `paireCouvrante()` exclut la paire affichée. Elle couvre la position par
+   construction, la croix n'ayant quitté que son cadrage, et la retenir la
+   rechargeait à chaque mouvement sans jamais avancer.
+4. Garde permanente, par analyse syntaxique : `findNextPair()` ne désactive
    pas l'outil de navigation avant de savoir s'il y a une paire. Elle sortait
    sans le réactiver, et la navigation cessait de répondre.
+5. Le cache de `voisinagePhoto()` est vidé à chaque dossier lu : sa clé était
+   l'adresse du dictionnaire des photos, qui peut être réutilisée.
 
 Les méthodes sont extraites du fichier source par analyse syntaxique, puis
 exécutées avec des bouchons. Ni Qt ni QGIS ne sont importés.
@@ -148,6 +153,7 @@ def preparer(dossier_source):
             # Cadrage de 4000 px de côté : marge de 2 %, soit 80 px.
             self.realCropValueLeft = (0, 0, 4000, 4000)
             self.leftPicSize = (4000, 4000)
+            self.leftParID, self.rightParID = "courante", "courante_d"
             self.currentUpID = self.currentDownID = bool(voisin)
             self.currentLeftID = self.currentRightID = bool(voisin)
             # Emprises (centre x, centre y, xmin, ymin, xmax, ymax). « proche »
@@ -241,6 +247,77 @@ def cas_constat(Application):
     return echecs
 
 
+def cas_paire_courante(Application):
+    echecs = []
+    coord = (300000.0, 5401600.0)
+
+    def seule_candidate():
+        app = Application("proche")
+        app.leftParID, app.rightParID = "proche", "proche_d"
+        paire = app.paireCouvrante("U", coord)
+        assert paire is None, "paire courante retenue : %s" % (paire,)
+
+    def autre_candidate():
+        app = Application("proche")
+        app.leftParID, app.rightParID = "proche", "proche_d"
+        # La photo a aussi une voisine de ligne à gauche, qui forme une autre
+        # paire couvrant la position, plus loin par le milieu des centres.
+        app.currentParDict["proche_g"] = (
+            299500,
+            5401500,
+            298500,
+            5400500,
+            301000,
+            5402500,
+        )
+        app.voisinagePhoto = lambda photo: {
+            "leftPic": ("proche_g", 0.0),
+            "rightPic": ("proche_d", 0.0),
+        }
+        paire = app.paireCouvrante("U", coord)
+        assert paire == ("proche_g", "proche"), "paire : %s" % (paire,)
+
+    noter(echecs, "paire courante seule candidate : rien", seule_candidate)
+    noter(echecs, "paire courante exclue, l'autre retenue", autre_candidate)
+    return echecs
+
+
+def cas_cache(chemin_app):
+    echecs = []
+    methodes = {
+        n.name: n
+        for n in classe_stereo(chemin_app).body
+        if isinstance(n, ast.FunctionDef)
+    }
+
+    def vide_au_dossier():
+        corps = methodes["newPictureFile"]
+        lecture = next(
+            n.lineno
+            for n in ast.walk(corps)
+            if isinstance(n, ast.Assign)
+            and "self.currentParDict" in ast.unparse(n.targets[0])
+        )
+        vidage = [
+            n.lineno
+            for n in ast.walk(corps)
+            if isinstance(n, ast.Assign)
+            and ast.unparse(n.targets[0]) == "self.cacheVoisinage"
+            and ast.unparse(n.value) == "{}"
+        ]
+        assert vidage and vidage[0] > lecture, (
+            "newPictureFile() ne vide pas cacheVoisinage après la lecture du dossier"
+        )
+
+    def sans_adresse():
+        source = ast.unparse(methodes["voisinagePhoto"])
+        assert "id(" not in source, "la clé du cache dépend encore d'une adresse"
+
+    noter(echecs, "cache du voisinage vidé à chaque dossier lu", vide_au_dossier)
+    noter(echecs, "clé du cache sans adresse mémoire", sans_adresse)
+    return echecs
+
+
 def cas_garde(chemin_app):
     echecs = []
 
@@ -275,7 +352,11 @@ def cas_garde(chemin_app):
 def executer(dossier_source):
     Application, chemin_app = preparer(dossier_source)
     return (
-        cas_chargement(Application) + cas_constat(Application) + cas_garde(chemin_app)
+        cas_chargement(Application)
+        + cas_constat(Application)
+        + cas_paire_courante(Application)
+        + cas_garde(chemin_app)
+        + cas_cache(chemin_app)
     )
 
 

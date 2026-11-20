@@ -612,6 +612,7 @@ def cas_limite_bloc(chemin_app):
         # Cadrage de 4000 px de côté : marge de 2 %, soit 80 px.
         app.realCropValueLeft = (0, 0, 4000, 4000)
         app.leftPicSize = (4000, 4000)
+        app.leftParID, app.rightParID = "courante", "courante_d"
         app.currentUpID = app.currentDownID = bool(voisins)
         app.currentLeftID = app.currentRightID = bool(voisins)
         # Emprises (centre x, centre y, xmin, ymin, xmax, ymax). « proche »

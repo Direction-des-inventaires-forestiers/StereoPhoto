@@ -220,7 +220,15 @@ class ApplicationBouchon:
         self.realCropValueLeft = (0, 0, 1000, 1000)
         self.leftPicSize = (1000, 1000)
 
+        # Photos sans voisine de ligne : elles ne forment aucune paire.
+        self.photosIsolees = set()
+
         self.appels = []
+
+    def voisinagePhoto(self, identifiant):
+        if identifiant in self.photosIsolees:
+            return {"leftPic": (None, 0.0), "rightPic": (None, 0.0)}
+        return {"leftPic": (None, 0.0), "rightPic": (identifiant + "_d", 0.0)}
 
     def verifierScrProjet(self):
         return self.scrAccepte
@@ -241,7 +249,7 @@ class ApplicationBouchon:
     def changerModeleSiBordFranchi(self, pointImageGauche, coordCentre=None):
         raise AssertionError("méthode non montée")
 
-    def chargerPaireAPosition(self, coordCentre):
+    def chargerPaireAPosition(self, coordCentre, ignoreMapTool=False):
         raise AssertionError("méthode non montée")
 
     def findPairWithPosition(self):
@@ -393,6 +401,15 @@ def casArbitrage(chemin_app, chemin_dossier, seuil):
         nomsAppeles,
     )
 
+    # Le saut vient du suivi : il garde l'état hors synchronisation. Sans le
+    # drapeau, loadNewPair() ramenait aux photos (windowHandler("picture")).
+    verifier(
+        echecs,
+        ("loadNewPair", True) in app.appels,
+        "saut de trois paires : %r, le chargement fait sortir du hors-synchronisation",
+        app.appels,
+    )
+
     # La paire retenue est celle que donnerait le bouton sur la même position.
     attendu = espace_dossier["findPairWithCoord"](PHOTOS, centreLointaine)[0]
     retenue = next((a[1] for a in app.appels if a[0] == "setPairWithPARId"), None)
@@ -489,6 +506,32 @@ def casChargementAPosition(chemin_app, chemin_dossier, seuil):
         [a[0] for a in app.appels] == ["setPairWithPARId", "loadNewPair"],
         "vue valide : %r au lieu du chargement de la paire",
         [a[0] for a in app.appels],
+    )
+    verifier(
+        echecs,
+        ("loadNewPair", False) in app.appels,
+        "bouton : %r, le chargement doit ramener aux photos",
+        app.appels,
+    )
+
+    # Constat 3 : une photo isolée ne forme aucune paire. Le chargement est
+    # refusé avant de toucher à la paire courante, sans quoi l'ouverture
+    # chargeait un identifiant vide.
+    app = monter(chemin_app, methodes, alertes, seuil, espace_dossier)
+    app.photosIsolees = set(PHOTOS)
+    del alertes[:]
+    charge = app.chargerPaireAPosition(centreVoisine)
+    verifier(echecs, charge is False, "photo isolée : la paire est dite retenue")
+    verifier(
+        echecs,
+        not app.appels,
+        "photo isolée : %r, la paire courante est remplacée",
+        app.appels,
+    )
+    verifier(
+        echecs,
+        app.buttonPosition is None,
+        "photo isolée : buttonPosition est posé sans paire à ouvrir",
     )
 
     # La garde du SCR reste sur le bouton seul.

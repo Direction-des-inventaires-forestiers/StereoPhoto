@@ -874,6 +874,9 @@ class stereoPhoto(object):
         self.currentMainPath = self.optWindow.ui.importLineProject.text()
         self.optWindow.projectPath = os.path.dirname(self.currentMainPath)
         self.currentParDict = getParDict(self.currentMainPath)
+        # Le voisinage retenu par voisinagePhoto() est celui de l'ancien
+        # dossier : des noms de photos communs serviraient des voisins périmés.
+        self.cacheVoisinage = {}
 
         if len(self.currentParDict) < 2:
             self.optWindow.ui.pushButtonShowIDList.setEnabled(False)
@@ -1115,12 +1118,18 @@ class stereoPhoto(object):
                 "zone des photos et zoomez sous 7,5 km avant de réessayer."
             )
 
-    def chargerPaireAPosition(self, coordCentre):
+    def chargerPaireAPosition(self, coordCentre, ignoreMapTool=False):
         """Charge la paire qui couvre une coordonnée terrain.
 
         Rend vrai si une paire a été retenue. L'appelant décide quoi faire d'un
         échec : le bouton avertit l'utilisateur, le suivi du canevas se tait,
         un message par mouvement étant intenable pendant un déplacement.
+
+        `ignoreMapTool` est transmis à loadNewPair() : vrai pour le suivi du
+        canevas hors synchronisation, qui doit rester dans cet état ; faux pour
+        le bouton, geste explicite qui ramène aux photos. Le suivi chargeait
+        sans ce drapeau, et un saut de plusieurs modèles faisait sortir du
+        hors-synchronisation sans que l'utilisateur l'ait demandé.
         """
         imageID, distance = findPairWithCoord(self.currentParDict, coordCentre)
 
@@ -1132,6 +1141,19 @@ class stereoPhoto(object):
             )
             return False
 
+        # Une photo sans voisine de ligne ne forme aucune paire stéréo.
+        # setPairWithPARId() laissait alors la paire vide en écrasant le
+        # voisinage courant, et l'appelant croyait la paire retenue : à
+        # l'ouverture, le chargement levait KeyError sur un identifiant vide.
+        voisinage = self.voisinagePhoto(imageID)
+        if voisinage["leftPic"][0] is None and voisinage["rightPic"][0] is None:
+            self.journal.debug(
+                "Photo %s la plus proche de %s : aucune voisine pour former une paire",
+                imageID,
+                coordCentre,
+            )
+            return False
+
         # La coordonnée visée, non bornée, sert de point d'ouverture à la
         # nouvelle paire : setStartingView() y recentre les deux vues et
         # setInitialCursorAltitude() y lit l'altitude du terrain.
@@ -1139,7 +1161,7 @@ class stereoPhoto(object):
         self.buttonMapUnit = self.canvas.mapUnitsPerPixel()
         self.setPairWithPARId(imageID)
         if self.enableShow and self.leftParID != "":
-            self.loadNewPair()
+            self.loadNewPair(ignoreMapTool=ignoreMapTool)
         return True
 
     def ouvrirSurCanevas(self):
@@ -2831,7 +2853,7 @@ class stereoPhoto(object):
             # que les deux ne puissent pas répondre deux modèles différents.
             # Sans avertissement : le suivi est continu, un message par
             # mouvement serait intenable.
-            self.chargerPaireAPosition(coordCentre)
+            self.chargerPaireAPosition(coordCentre, ignoreMapTool=True)
             return
 
         self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche)
@@ -2910,13 +2932,16 @@ class stereoPhoto(object):
 
         Le choix de la paire voisine peut le demander à chaque mouvement tant
         que la croix est hors du cadrage, et get_neighbors_and_pairs() parcourt
-        tout le dossier.
+        tout le dossier. newPictureFile() vide le cache à chaque dossier lu :
+        la clé était l'adresse du dictionnaire, qui peut être réutilisée, et
+        le cache grossissait d'un dossier à l'autre.
         """
-        cle = (id(self.currentParDict), identifiant)
         cache = self.__dict__.setdefault("cacheVoisinage", {})
-        if cle not in cache:
-            cache[cle] = get_neighbors_and_pairs(identifiant, self.currentParDict)
-        return cache[cle]
+        if identifiant not in cache:
+            cache[identifiant] = get_neighbors_and_pairs(
+                identifiant, self.currentParDict
+            )
+        return cache[identifiant]
 
     def paireCouvrante(self, direction, coord):
         """Paire stéréo voisine dont les deux photos couvrent la position.
@@ -2926,7 +2951,9 @@ class stereoPhoto(object):
         d'autre, sous la convention de setPairWithPARId() : la photo à gauche,
         sa voisine `rightPic` à droite. Parmi les paires qui couvrent la
         position, la plus proche par le milieu des centres de photos est
-        retenue.
+        retenue. La paire affichée est exclue : elle couvre la position par
+        construction, la croix n'ayant quitté que son cadrage, et la retenir la
+        rechargeait à chaque mouvement sans jamais avancer.
 
         La paire était formée de la photo voisine la plus à l'ouest, qu'elle
         couvre la position ou non : vers le bas depuis q16033_159, la croix en
@@ -2935,6 +2962,7 @@ class stereoPhoto(object):
         le centre de l'image et le zoom par défaut. Constaté le 2026-11-19.
         """
         meilleure = None
+        courante = {self.leftParID, self.rightParID}
         for photo in self.identifiantsDirection(direction):
             voisinage = self.voisinagePhoto(photo)
             options = []
@@ -2943,6 +2971,8 @@ class stereoPhoto(object):
             if voisinage["leftPic"][0]:
                 options.append((voisinage["leftPic"][0], photo))
             for gauche, droite in options:
+                if {gauche, droite} == courante:
+                    continue
                 if not (
                     coordSurUnModele(self.currentParDict, [gauche], coord)
                     and coordSurUnModele(self.currentParDict, [droite], coord)
