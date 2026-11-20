@@ -104,6 +104,19 @@ NAVIGATION_TRACE_RECENTRAGE_SEUIL_PAR_S = 10.0
 # inatteignables.
 NAVIGATION_ZOOM_NIVEAUX = (128, 64, 32, 16, 8, 4, 2, 1)
 
+# Paliers du zoom à la roulette du canevas (CTRL + roulette en navigation
+# synchronisée, roulette seule hors synchronisation), exigence EF-01. Chaque
+# palier est (échelle limite, incrément par cran) : sous 1:2 000, un cran
+# change l'échelle de 100 ; de 2 000 à 3 000, de 200 ; de 3 000 à 5 000, de
+# 500. Valeurs du tableau de la demande client n° 1. Chaque limite est un
+# multiple des incréments qui l'encadrent, sans quoi un cran la sauterait.
+NAVIGATION_ZOOM_PALIERS = ((2000, 100), (3000, 200), (5000, 500))
+
+# Au-delà du dernier palier, la progression est logarithmique : chaque cran
+# multiplie ou divise l'échelle par ce facteur. 1,1 prolonge le dernier palier
+# sans rupture, 500 sur 5 000 valant 10 %.
+NAVIGATION_ZOOM_FACTEUR_AU_DELA = 1.1
+
 # Écart maximal (mètres) toléré entre l'altitude du curseur et le MNT sous la
 # paire, au chargement d'un modèle. Au-delà, l'altitude du curseur est ramenée
 # à celle du MNT.

@@ -30,6 +30,9 @@ from qgis.core import QgsPointXY
 from qgis.gui import QgsMapTool
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 
+from . import paliersZoom
+from .config import NAVIGATION_ZOOM_FACTEUR_AU_DELA, NAVIGATION_ZOOM_PALIERS
+
 
 class horsSyncMapTool(QgsMapTool):
     """Zoom, pan « main » et retour, dans l'état atteint hors synchronisation."""
@@ -90,11 +93,14 @@ class horsSyncMapTool(QgsMapTool):
     def wheelEvent(self, event):
         # La roulette seule zoome ici, alors qu'elle règle la
         # parallaxe en navigation synchronisée. Le photo-interprète ne règle
-        # pas la parallaxe dans un état où les photos ne suivent plus.
-        if event.angleDelta().y() < 0:
-            self.canvas.zoomOut()
-        else:
-            self.canvas.zoomIn()
+        # pas la parallaxe dans un état où les photos ne suivent plus. Les
+        # crans suivent les paliers d'échelle de la navigation (EF-01).
+        paliersZoom.zoomerCanevas(
+            self.canvas,
+            paliersZoom.ARRIERE if event.angleDelta().y() < 0 else paliersZoom.AVANT,
+            NAVIGATION_ZOOM_PALIERS,
+            NAVIGATION_ZOOM_FACTEUR_AU_DELA,
+        )
         self.canvas.refresh()
 
         event.accept()

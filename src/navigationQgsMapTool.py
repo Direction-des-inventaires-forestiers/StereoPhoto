@@ -15,12 +15,14 @@ from qgis.PyQt.QtCore import (
 from qgis.PyQt.QtGui import QCursor, QKeyEvent
 from qgis.PyQt.QtWidgets import qApp
 
-from . import confinementCurseur
+from . import confinementCurseur, paliersZoom
 from .config import (
     NAVIGATION_DEFILEMENT_INTERVALLE_MS,
     NAVIGATION_DEFILEMENT_VITESSE_MAX_PX_S,
     NAVIGATION_TRACE_RECENTRAGE_INTERVALLE_S,
     NAVIGATION_TRACE_RECENTRAGE_SEUIL_PAR_S,
+    NAVIGATION_ZOOM_FACTEUR_AU_DELA,
+    NAVIGATION_ZOOM_PALIERS,
     NAVIGATION_ZONE_SURE_ALERTE_DELAI_MS,
     NAVIGATION_ZONE_SURE_COTE_MIN_PX,
     NAVIGATION_ZONE_SURE_MARGE_MAX_PX,
@@ -496,11 +498,14 @@ class navigationMapTool(QgsMapTool):
         factor = event.angleDelta().y()
         direction = -1 if factor < 0 else 1
         if event.modifiers() & Qt.ControlModifier:
-            # Changer pour des fonctions plus flexible pour diminuer le zoom a plus petite échelle
-            if direction == 1:
-                self.canvas.zoomIn()
-            else:
-                self.canvas.zoomOut()
+            # Un cran change l'échelle d'un incrément du palier courant, et non
+            # du facteur de QGIS (EF-01, paliersZoom.py).
+            paliersZoom.zoomerCanevas(
+                self.canvas,
+                paliersZoom.AVANT if direction == 1 else paliersZoom.ARRIERE,
+                NAVIGATION_ZOOM_PALIERS,
+                NAVIGATION_ZOOM_FACTEUR_AU_DELA,
+            )
             self.canvas.refresh()
 
         coordFormat = (
