@@ -212,6 +212,7 @@ class ApplicationBouchon:
 
         self.enableShow = True
         self.leftParID = COURANTE
+        self.rightParID = COURANTE + "_d"
         self.buttonPosition = None
         self.buttonMapUnit = None
         self.scrAccepte = True
@@ -249,7 +250,9 @@ class ApplicationBouchon:
     def changerModeleSiBordFranchi(self, pointImageGauche, coordCentre=None):
         raise AssertionError("méthode non montée")
 
-    def chargerPaireAPosition(self, coordCentre, ignoreMapTool=False):
+    def chargerPaireAPosition(
+        self, coordCentre, ignoreMapTool=False, rechargerCourante=True
+    ):
         raise AssertionError("méthode non montée")
 
     def findPairWithPosition(self):
@@ -441,6 +444,32 @@ def casArbitrage(chemin_app, chemin_dossier, seuil):
         app.appels,
     )
     verifier(echecs, not alertes, "hors du bloc : le suivi avertit l'utilisateur")
+
+    # Au-delà du bord du bloc, sous le seuil : la paire la plus proche est la
+    # paire affichée. Le suivi la rechargeait à chaque arrêt du canevas.
+    # Position au sud de la première ligne, sous une photo qui n'est voisine
+    # ni de COURANTE ni de la paire affichée ; une paire différente y est
+    # chargée, la paire affichée ne l'est pas.
+    bord = "q16033_005_rgb"
+    position = (PHOTOS[bord][0], PHOTOS[bord][3] - seuil / 20)
+    assert espace_dossier["findPairWithCoord"](PHOTOS, position)[0] == bord
+    app = monter(chemin_app, methodes, alertes, seuil, espace_dossier)
+    app.changerModeleSiBordFranchi(PointBouchon(500.0, 1500.0), position)
+    verifier(
+        echecs,
+        ("loadNewPair", True) in app.appels,
+        "bord du bloc, autre paire affichée : %r, rien ne se charge",
+        app.appels,
+    )
+    app = monter(chemin_app, methodes, alertes, seuil, espace_dossier)
+    app.leftParID, app.rightParID = bord, bord + "_d"
+    app.changerModeleSiBordFranchi(PointBouchon(500.0, 1500.0), position)
+    verifier(
+        echecs,
+        not app.appels,
+        "bord du bloc : %r, la paire affichée est rechargée",
+        app.appels,
+    )
 
     return echecs, "voisin, saut, cadrage tenu, hors du bloc"
 

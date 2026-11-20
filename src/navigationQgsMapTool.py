@@ -507,6 +507,10 @@ class navigationMapTool(QgsMapTool):
                 NAVIGATION_ZOOM_FACTEUR_AU_DELA,
             )
             self.canvas.refresh()
+            # Le zoom change le terrain sous le curseur, qui n'a pas bougé :
+            # la coordonnée retenue au dernier mouvement est périmée. En curseur
+            # libre, la croix serait placée sur l'ancien terrain.
+            self.currentMouseCoord = self.toMapCoordinates(event.pos())
 
         coordFormat = (
             float(self.currentMouseCoord.x()),

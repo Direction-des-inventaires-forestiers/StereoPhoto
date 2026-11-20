@@ -1118,7 +1118,9 @@ class stereoPhoto(object):
                 "zone des photos et zoomez sous 7,5 km avant de réessayer."
             )
 
-    def chargerPaireAPosition(self, coordCentre, ignoreMapTool=False):
+    def chargerPaireAPosition(
+        self, coordCentre, ignoreMapTool=False, rechargerCourante=True
+    ):
         """Charge la paire qui couvre une coordonnée terrain.
 
         Rend vrai si une paire a été retenue. L'appelant décide quoi faire d'un
@@ -1130,6 +1132,12 @@ class stereoPhoto(object):
         le bouton, geste explicite qui ramène aux photos. Le suivi chargeait
         sans ce drapeau, et un saut de plusieurs modèles faisait sortir du
         hors-synchronisation sans que l'utilisateur l'ait demandé.
+
+        `rechargerCourante` faux laisse en place la paire affichée quand c'est
+        elle que la position désigne. Le suivi du canevas la rechargeait à
+        chaque arrêt au-delà du bord du bloc, la paire la plus proche étant
+        alors la paire courante. Le bouton la recharge, ce qui recentre les
+        vues sur la position.
         """
         imageID, distance = findPairWithCoord(self.currentParDict, coordCentre)
 
@@ -1152,6 +1160,15 @@ class stereoPhoto(object):
                 imageID,
                 coordCentre,
             )
+            return False
+
+        # Même convention que setPairWithPARId() : la photo à gauche et sa
+        # voisine de droite, ou sa voisine de gauche à défaut.
+        if voisinage["rightPic"][0] is None:
+            paire = {voisinage["leftPic"][0], imageID}
+        else:
+            paire = {imageID, voisinage["rightPic"][0]}
+        if not rechargerCourante and paire == {self.leftParID, self.rightParID}:
             return False
 
         # La coordonnée visée, non bornée, sert de point d'ouverture à la
@@ -2641,6 +2658,9 @@ class stereoPhoto(object):
         centrant sur lui, même si ce centre déborde de la nouvelle photo : le
         curseur désigne ainsi le même terrain avant et après le chargement, et
         la croix y est replacée sans attendre le mouvement suivant.
+
+        Sert aussi au zoom CTRL + roulette en curseur libre, pour la même
+        raison : le canevas garde son centre, les vues le suivent.
         """
         alt = self.cursorAltitude
         centre = self.canvas.center()
@@ -2760,9 +2780,13 @@ class stereoPhoto(object):
 
         # En mode curseur libre, la roulette seule règle la parallaxe sans
         # bouger les photos : la croix se décale sur chaque image. Le zoom
-        # (CTRL + roulette) recadre les vues dans les deux modes, puisqu'il
-        # change l'échelle d'affichage et non la position du curseur.
-        if self.navigMapTool.curseurLibre and not modifier & Qt.ControlModifier:
+        # (CTRL + roulette) y garde les vues centrées sur le canevas, qui zoome
+        # autour de son centre : centrées sur la souris, elles s'en écartaient
+        # et le premier pas du défilement en bordure les y ramenait d'un saut.
+        # En navigation synchronisée, la souris est au centre du canevas.
+        if self.navigMapTool.curseurLibre and modifier & Qt.ControlModifier:
+            self.recadrerApresChangementLibre()
+        elif self.navigMapTool.curseurLibre:
             self.graphWindowLeft.placerCroix(scenePointL)
             self.graphWindowRight.placerCroix(scenePointR)
         else:
@@ -2853,7 +2877,9 @@ class stereoPhoto(object):
             # que les deux ne puissent pas répondre deux modèles différents.
             # Sans avertissement : le suivi est continu, un message par
             # mouvement serait intenable.
-            self.chargerPaireAPosition(coordCentre, ignoreMapTool=True)
+            self.chargerPaireAPosition(
+                coordCentre, ignoreMapTool=True, rechargerCourante=False
+            )
             return
 
         self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche)

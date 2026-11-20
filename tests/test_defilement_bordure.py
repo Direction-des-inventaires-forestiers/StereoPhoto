@@ -770,6 +770,38 @@ def cas_changement_libre(chemin_app):
         ), "setStartingView() est appelé en curseur libre"
 
     noter(echecs, "loadNewPair() aiguille le curseur libre", verifier_aiguillage)
+
+    # Zoom CTRL + roulette en curseur libre : le canevas zoome autour de son
+    # centre, les vues doivent le suivre et non se centrer sur la souris. Le
+    # premier pas du défilement en bordure les ramenait d'un saut, mesuré à
+    # 390 m sur la session du 2026-11-20.
+    def verifier_zoom_libre():
+        arbre = lire_arbre(chemin_app)
+        classe = trouver_classe(arbre, "stereoPhoto")
+        roulette = next(
+            n
+            for n in classe.body
+            if isinstance(n, ast.FunctionDef) and n.name == "wheelActionEvent"
+        )
+        branche = next(
+            (
+                n
+                for n in ast.walk(roulette)
+                if isinstance(n, ast.If)
+                and "curseurLibre" in ast.unparse(n.test)
+                and "ControlModifier" in ast.unparse(n.test)
+                and "not " not in ast.unparse(n.test)
+            ),
+            None,
+        )
+        assert branche is not None, "wheelActionEvent() ne distingue plus le zoom libre"
+        corps = appels(ast.Module(body=branche.body, type_ignores=[]))
+        assert "recadrerApresChangementLibre" in corps, (
+            "le zoom libre ne recadre pas les vues sur le canevas"
+        )
+        assert "custom_centerOn" not in corps, "le zoom libre centre sur la souris"
+
+    noter(echecs, "zoom libre : vues centrées sur le canevas", verifier_zoom_libre)
     return echecs
 
 
@@ -830,6 +862,16 @@ def cas_gardes(chemin_outil, chemin_app):
         )
 
     noter(echecs, "pas des vues branché sur stereoPhoto", verifier_branchement)
+
+    def verifier_coord_zoom():
+        roulette = outil["wheelEvent"]
+        assert any(
+            isinstance(n, ast.Assign)
+            and ast.unparse(n.targets[0]) == "self.currentMouseCoord"
+            for n in ast.walk(roulette)
+        ), "wheelEvent() transmet la coordonnée d'avant le zoom"
+
+    noter(echecs, "zoom : coordonnée sous le curseur relue", verifier_coord_zoom)
 
     return echecs
 
