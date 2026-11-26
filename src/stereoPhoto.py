@@ -1346,11 +1346,18 @@ class stereoPhoto(object):
         self.arreterThreadAffichage(self.tSeekLeft)
         self.tSeekLeft = None
 
-        if hasattr(self, "graphWindowLeft"):
-            self.graphWindowLeft.resetTileGroup()
-
         self.arreterThreadAffichage(self.tSeekRight)
         self.tSeekRight = None
+
+        # blockSignals() n'atteint pas les tuiles déjà émises et en attente dans
+        # la file du fil d'interface. Livrées après resetTileGroup(), elles
+        # entraient dans les groupes de la paire suivante, sous sa
+        # transformation. Vidée ici, la file les dépose dans les anciens
+        # groupes, retirés juste après.
+        QApplication.processEvents()
+
+        if hasattr(self, "graphWindowLeft"):
+            self.graphWindowLeft.resetTileGroup()
 
         if hasattr(self, "graphWindowRight"):
             self.graphWindowRight.resetTileGroup()

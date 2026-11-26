@@ -323,6 +323,60 @@ def executer(dossier_source):
 
     verifier("removeCurrentScene() sans thread : sans effet", echecs, scene_sans_thread)
 
+    # --- removeCurrentScene() : file vidée avant les groupes neufs ----------
+    def file_videe_avant_groupes():
+        # blockSignals() n'atteint pas les tuiles déjà en file vers le fil
+        # d'interface : livrées après resetTileGroup(), elles entraient dans
+        # les groupes de la paire suivante (revue 3B.4, #36).
+        ordre = []
+
+        class FileBouchon:
+            @staticmethod
+            def processEvents():
+                ordre.append("file vidée")
+
+        class FenetreBouchon:
+            def __init__(self, cote):
+                self.cote = cote
+
+            def resetTileGroup(self):
+                ordre.append("groupes neufs %s" % self.cote)
+
+        espace = {
+            "NAVIGATION_ARRET_THREAD_DELAI_MAX_MS": DELAI_DE_REPLI,
+            "QApplication": FileBouchon,
+            "hasattr": hasattr,
+        }
+        retirer = extraire_methodes(
+            chemin_app, "stereoPhoto", ("removeCurrentScene",), espace
+        )["removeCurrentScene"]
+        app = ApplicationBouchon(JournalBouchon())
+        app.arreterThreadAffichage = lambda t: ordre.append("arrêt")
+        app.purgerThreadsEnArret = lambda: None
+        app.graphWindowLeft = FenetreBouchon("gauche")
+        app.graphWindowRight = FenetreBouchon("droite")
+
+        retirer(app)
+
+        premier_reset = next(
+            (i for i, e in enumerate(ordre) if e.startswith("groupes")), None
+        )
+        assert premier_reset is not None, "aucun groupe recréé : %r" % ordre
+        avant = ordre[:premier_reset]
+        assert avant.count("arrêt") == 2 and "file vidée" in avant, (
+            "les groupes neufs précèdent l'arrêt des deux fils ou la vidange de "
+            "la file : %r" % ordre
+        )
+        assert avant.index("file vidée") > max(
+            i for i, e in enumerate(avant) if e == "arrêt"
+        ), "la file est vidée avant l'arrêt d'un fil : %r" % ordre
+
+    verifier(
+        "removeCurrentScene() : file vidée avant les groupes neufs",
+        echecs,
+        file_videe_avant_groupes,
+    )
+
     # --- Le defaut, par le haut : removeCurrentScene() sur le drapeau faux --
     def scene_attend_thread_en_cours():
         # Ce scénario ne monte que removeCurrentScene(), et vaut donc aussi sur
