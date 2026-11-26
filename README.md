@@ -49,7 +49,7 @@ Quatre outils, dans la barre d'outils de l'extension. L'outil **Ajouter** est ac
 | **Sélectionner** | Le clic gauche désigne l'entité sous le curseur, le clic droit vide la sélection. `Ctrl` ou `Maj` ajoute à la sélection au lieu de la remplacer | points, lignes, polygones |
 | **Ajouter** | Un clic pose un point ou démarre le traçade d'une ligne, ou d'un polygone. le clic droit clôt le traçage | points, lignes, polygones |
 | **Combiner** | Les clics gauches désignent les entités, le clic droit les réunit en une seule, qui garde les attributs de la première | points, lignes, polygones |
-| **Découper** | La ligne de coupe se trace sommet par sommet, et le clic droit l'applique aux entités traversées de part en part | polygones |
+| **Découper** | Sélectionner d'abord l'entité à couper. La ligne de coupe se trace sommet par sommet, et le clic droit l'applique aux seules entités sélectionnées qu'elle traverse de part en part. Sans sélection, rien n'est coupé et un message invite à sélectionner l'entité | polygones |
 
 Toujours sur le fonctionnement, l'entité désignée est mise en évidence dans les deux vues photo autant que dans le canevas. La sélection de QGIS et celle de l'extension sont la même et une entité sélectionnée dans la table d'attributs s'allume donc aussi dans les photos.
 
