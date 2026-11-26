@@ -1480,6 +1480,11 @@ class stereoPhoto(object):
             sceneRectL
         ).boundingRect()
         self.tSeekLeft.set_SceneRect(realLeftRect)
+        # Le groupe affiché à l'échelle de la vue posée ci-dessus se charge
+        # avant celui qui est masqué.
+        self.tSeekLeft.groupeVisible = self.graphWindowLeft.groupeVisible(
+            self.currentScale
+        )
         self.tSeekLeft.start(QThread.LowestPriority)
 
         RGV = self.graphWindowRight.ui.graphicsView
@@ -1490,6 +1495,9 @@ class stereoPhoto(object):
         ).boundingRect()
 
         self.tSeekRight.set_SceneRect(realRigthRect)
+        self.tSeekRight.groupeVisible = self.graphWindowRight.groupeVisible(
+            self.currentScale
+        )
         self.tSeekRight.start(QThread.LowestPriority)
 
         if self.enableDraw:

@@ -64,7 +64,9 @@ def extraire_fonctions(chemin):
         "ceil": ceil,
         "_journal": JournalBouchon(),
         "np": types.SimpleNamespace(ascontiguousarray=lambda a: a),
-        "QThread": types.SimpleNamespace(msleep=lambda n: None),
+        "QThread": types.SimpleNamespace(
+            msleep=lambda n: None, yieldCurrentThread=lambda: None
+        ),
         "QImage": ImageBouchon,
     }
     exec(compile(ast.Module(body=corps, type_ignores=[]), "<extrait>", "exec"), espace)

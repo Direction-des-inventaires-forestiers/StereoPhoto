@@ -502,6 +502,11 @@ class threadShow(QThread):
         self.keepRunning = True
         self.showThreadInProcess = False
         self.target_tile_size = 512
+        # Groupe de tuiles affiché à l'échelle courante (0 pleine résolution,
+        # 1 aperçu, 2 secours, comme le groupId de newImage) : il est chargé
+        # avant l'autre. Posé par l'appelant avant start(), voir
+        # graphicsWindow.groupeVisible().
+        self.groupeVisible = 0
 
         # Open GDAL dataset ONCE here
         # gdal.SetCacheMax(256 * 1024 * 1024)
@@ -526,23 +531,39 @@ class threadShow(QThread):
         try:
             rects_L0 = self.calculate_load_rects()
 
+            # Les tuiles de secours d'abord, sur toute la photo : peu nombreuses,
+            # elles évitent une vue grise dès la première seconde.
             for i in range(0, 5):
                 if not self.keepRunning:
                     return
                 self.load_tiled_rect(rects_L0[i], ovr_index=1, groupId=2)
 
-            self.load_tiled_rect(rects_L0[0], ovr_index=0, groupId=1)
-            self.load_tiled_rect(rects_L0[0], ovr_index=-1, groupId=0)
+            # Puis le groupe affiché à l'échelle courante, avant celui qui est
+            # masqué : l'aperçu du centre passait en premier, alors qu'il est
+            # caché dès l'échelle de travail et retardait d'autant la pleine
+            # résolution sous la vue (profilage 3B.1, #36).
+            if self.groupeVisible == 0:
+                ordre = ((-1, 0), (0, 1))
+            else:
+                ordre = ((0, 1), (-1, 0))
 
-            for i in range(1, 5):
+            # Le centre de la vue, du plus proche au plus éloigné.
+            centre = (
+                (self.sceneRect.left() + self.sceneRect.right()) / 2,
+                (self.sceneRect.top() + self.sceneRect.bottom()) / 2,
+            )
+            for apercu, groupe in ordre:
                 if not self.keepRunning:
                     return
-                self.load_tiled_rect(rects_L0[i], ovr_index=0, groupId=1)
+                self.load_tiled_rect(
+                    rects_L0[0], ovr_index=apercu, groupId=groupe, centre=centre
+                )
 
-            for i in range(1, 5):
-                if not self.keepRunning:
-                    return
-                self.load_tiled_rect(rects_L0[i], ovr_index=-1, groupId=0)
+            for apercu, groupe in ordre:
+                for i in range(1, 5):
+                    if not self.keepRunning:
+                        return
+                    self.load_tiled_rect(rects_L0[i], ovr_index=apercu, groupId=groupe)
 
         except Exception:
             _journal.exception("Erreur lors du chargement des images")
@@ -625,7 +646,13 @@ class threadShow(QThread):
 
         return rects
 
-    def load_tiled_rect(self, rect_full_res, ovr_index, groupId):
+    def load_tiled_rect(self, rect_full_res, ovr_index, groupId, centre=None):
+        """Lit un rectangle en tuiles et les émet une à une.
+
+        `centre`, en pixels de l'image pleine résolution, ordonne les tuiles de
+        la plus proche à la plus éloignée de ce point. Sans lui, l'ordre est
+        celui du quadrillage, colonne par colonne.
+        """
 
         if ovr_index == -1:
             maxX, maxY = self.width, self.height
@@ -661,6 +688,7 @@ class threadShow(QThread):
         nbDivX = ceil((lx1 - lx0) / self.target_tile_size)
         nbDivY = ceil((ly1 - ly0) / self.target_tile_size)
 
+        tuiles = []
         for i in range(nbDivX):
             curr_lx = lx0 + i * self.target_tile_size
             tile_w = min(self.target_tile_size, lx1 - curr_lx)
@@ -668,32 +696,46 @@ class threadShow(QThread):
                 continue
 
             for j in range(nbDivY):
-                if not self.keepRunning:
-                    return
                 curr_ly = ly0 + j * self.target_tile_size
                 tile_h = min(self.target_tile_size, ly1 - curr_ly)
                 if tile_h <= 0:
                     continue
+                tuiles.append((curr_lx, curr_ly, tile_w, tile_h))
 
-                # Fetch the actual pixels from GDAL
-                tile = self.fetch_tile(curr_lx, curr_ly, tile_w, tile_h, ovr_index)
-
-                if self.perform_Enhancing:
-                    tile = self.applyEnhancements(tile, self.listParam)
-                tile = np.ascontiguousarray(tile)
-                # tile_32 = np.empty((tile_h, tile_w, 4), dtype=np.uint8)
-
-                # 2. Copy your 3-channel RGB data into the first 3 channels (channel 4 is left empty as padding)
-                # tile_32[:, :, :3] = tile
-                q_img = QImage(
-                    tile.data, tile_w, tile_h, tile_w * 3, QImage.Format_RGB888
-                ).copy()
-                # pixmap = QPixmap.fromImage(q_img)
-
-                self.newImage.emit(
-                    q_img, scaleX, scaleY, curr_lx * scaleX, curr_ly * scaleY, groupId
+        if centre is not None:
+            # Distance du centre de chaque tuile, ramené en pleine résolution.
+            tuiles.sort(
+                key=lambda t: (
+                    ((t[0] + t[2] / 2) * scaleX - centre[0]) ** 2
+                    + ((t[1] + t[3] / 2) * scaleY - centre[1]) ** 2
                 )
-                QThread.msleep(1)
+            )
+
+        for curr_lx, curr_ly, tile_w, tile_h in tuiles:
+            if not self.keepRunning:
+                return
+
+            # Fetch the actual pixels from GDAL
+            tile = self.fetch_tile(curr_lx, curr_ly, tile_w, tile_h, ovr_index)
+
+            if self.perform_Enhancing:
+                tile = self.applyEnhancements(tile, self.listParam)
+            tile = np.ascontiguousarray(tile)
+
+            q_img = QImage(
+                tile.data, tile_w, tile_h, tile_w * 3, QImage.Format_RGB888
+            ).copy()
+
+            self.newImage.emit(
+                q_img, scaleX, scaleY, curr_lx * scaleX, curr_ly * scaleY, groupId
+            )
+            # Cession du fil, et non QThread.msleep(1) : sous Windows, ce
+            # sommeil dure la résolution de la minuterie du système, 15,4 ms au
+            # poste de développement, et faisait 95 % du chargement d'une paire
+            # (profilage 3B.1, #36). La lecture d'une tuile suffit à espacer
+            # les émissions : le fil d'interface reste sous 1 ms d'attente au
+            # 99e centile, comme avec le sommeil.
+            QThread.yieldCurrentThread()
 
     def fetch_tile(self, x, y, w, h, ovr_index):
 
