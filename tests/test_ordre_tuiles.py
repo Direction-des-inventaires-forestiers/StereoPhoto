@@ -85,8 +85,8 @@ class JournalBouchon:
 class ImageBouchon:
     Format_RGB888 = 13
 
-    def __init__(self, *args):
-        pass
+    def __init__(self, _data=None, largeur=0, hauteur=0, *args):
+        self.largeur, self.hauteur = largeur, hauteur
 
     def copy(self):
         return self
@@ -145,8 +145,19 @@ class ThreadBouchon:
         self.emises = []
         self.newImage = types.SimpleNamespace(emit=self._noter)
 
-    def _noter(self, _img, scaleX, scaleY, topX, topY, groupId):
-        self.emises.append((groupId, round(topX), round(topY), scaleX, scaleY))
+    def _noter(self, img, scaleX, scaleY, topX, topY, groupId):
+        # Emprise de la tuile en pixels pleine résolution, bords rognés compris.
+        self.emises.append(
+            (
+                groupId,
+                round(topX),
+                round(topY),
+                scaleX,
+                scaleY,
+                img.largeur * scaleX,
+                img.hauteur * scaleY,
+            )
+        )
 
     def fetch_tile(self, x, y, w, h, ovr_index):
         return TuileBouchon()
@@ -263,8 +274,58 @@ def casCouvertureIntacte(chemin):
     return echecs, "%d tuiles, aucune perdue ni doublée" % len(vues)
 
 
+def casRehaussementPleineResolutionDessus(chemin):
+    """La fenêtre de rehaussement met toutes les tuiles dans une même scène, au
+    même Z, sans groupe masqué : la dernière insérée passe dessus. Chaque tuile
+    pleine résolution doit donc arriver après les aperçus qu'elle recouvre
+    (revue 3B.4, #36)."""
+    arbre = ast.parse(io.open(chemin, encoding="utf-8").read())
+    classe = next(
+        n
+        for n in ast.walk(arbre)
+        if isinstance(n, ast.ClassDef) and n.name == "enhanceManager"
+    )
+    valeurs = [
+        n.value.value
+        for n in ast.walk(classe)
+        if isinstance(n, ast.Assign)
+        and isinstance(n.targets[0], ast.Attribute)
+        and n.targets[0].attr == "groupeVisible"
+        and isinstance(n.value, ast.Constant)
+    ]
+    # Sans affectation, threadShow garde sa valeur par défaut.
+    visible = valeurs[0] if valeurs else 0
+    objet = preparer(chemin, visible)
+    pleines = [(k, e) for k, e in enumerate(objet.emises) if e[0] == 0]
+    apercus = [(k, e) for k, e in enumerate(objet.emises) if e[0] == 1]
+    recouvertes = 0
+    for kp, p in pleines:
+        for ka, a in apercus:
+            # Tolérance d'un pixel d'aperçu : la troncature des bornes en
+            # coordonnées d'aperçu fait déborder une tuile de bord d'une
+            # fraction de pixel sur le rectangle voisin.
+            marge = a[3]
+            if (
+                a[1] + marge < p[1] + p[5]
+                and p[1] + marge < a[1] + a[5]
+                and a[2] + marge < p[2] + p[6]
+                and p[2] + marge < a[2] + a[6]
+                and ka > kp
+            ):
+                recouvertes += 1
+                break
+    echecs = []
+    if recouvertes:
+        echecs.append(
+            "%d tuiles pleine résolution recouvertes par un aperçu arrivé après"
+            % recouvertes
+        )
+    return echecs, "groupe posé à %d, pleine résolution au-dessus" % visible
+
+
 CAS = (
     ("aucun sommeil entre les tuiles", casSansSommeil),
+    ("rehaussement : pleine résolution dessus", casRehaussementPleineResolutionDessus),
     ("échelle de travail : pleine résolution", casPleineResolutionDabord),
     ("vue éloignée : aperçu d'abord", casApercuDabord),
     ("rectangle central : du centre au bord", casDuCentreVersLExterieur),

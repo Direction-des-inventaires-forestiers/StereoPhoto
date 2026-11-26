@@ -173,6 +173,10 @@ class enhanceManager(QObject):
         vp = GV.viewport()
         sceneRect = GV.mapToScene(vp.rect()).boundingRect()
         self.tSeek = threadShow(currentPath, self.listParam, sceneRect=sceneRect)
+        # Ici, aucun groupe n'est masqué : toutes les tuiles vont dans la même
+        # scène au même Z, et la dernière insérée passe dessus. L'aperçu doit
+        # donc arriver avant la pleine résolution, sans quoi il la recouvre.
+        self.tSeek.groupeVisible = 1
         self.tSeek.newImage.connect(self.addPixmap)
         self.tSeek.finished.connect(self.seekDone)
 
