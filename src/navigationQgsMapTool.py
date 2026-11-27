@@ -543,6 +543,12 @@ class navigationMapTool(QgsMapTool):
 
     def wheelEvent(self, event):
         factor = event.angleDelta().y()
+        if factor == 0:
+            # Geste horizontal (molette inclinée, pavé tactile) : sans
+            # composante verticale, il était lu comme un cran avant, de zoom
+            # avec CTRL, de parallaxe sans. Il ne commande ni l'un ni l'autre.
+            event.accept()
+            return
         direction = -1 if factor < 0 else 1
         if event.modifiers() & Qt.ControlModifier:
             # Un cran change l'échelle d'un incrément du palier courant, et non

@@ -95,6 +95,11 @@ class horsSyncMapTool(QgsMapTool):
         # parallaxe en navigation synchronisée. Le photo-interprète ne règle
         # pas la parallaxe dans un état où les photos ne suivent plus. Les
         # crans suivent les paliers d'échelle de la navigation (EF-01).
+        if event.angleDelta().y() == 0:
+            # Geste horizontal (molette inclinée, pavé tactile) : il était lu
+            # comme un cran de zoom avant.
+            event.accept()
+            return
         paliersZoom.zoomerCanevas(
             self.canvas,
             paliersZoom.ARRIERE if event.angleDelta().y() < 0 else paliersZoom.AVANT,

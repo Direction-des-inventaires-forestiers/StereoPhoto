@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Test de la progression du zoom à la roulette par paliers d'échelle (EF-01).
 
-Quatre familles de cas :
+Cinq familles de cas :
 
 1. Les crans du tableau de la demande client n° 1 : 100 sous 1:2 000, 200 de
    2 000 à 3 000, 500 de 3 000 à 5 000, et un facteur constant au-delà.
@@ -12,8 +12,10 @@ Quatre familles de cas :
    sous sa limite.
 4. Une montée suivie d'une descente revient aux mêmes échelles, et les
    paliers de `config.py` respectent la condition des limites multiples.
+5. Un geste horizontal (molette inclinée, pavé tactile) n'est lu comme un
+   cran par aucun des deux outils de carte.
 
-Le module est chargé depuis le fichier source, sans QGIS ni Qt.
+Les modules sont chargés depuis les fichiers source, sans QGIS ni Qt.
 
 Usage :
     python tests/test_paliers_zoom.py [chemin/vers/src]
@@ -178,7 +180,96 @@ def executer(dossier_source):
         assert c.appels == [], "appels : %s" % c.appels
 
     noter(echecs, "zoomerCanevas() : zoomScale() sur la cible seulement", canevas)
+
+    # Geste horizontal (molette inclinée, pavé tactile) : angleDelta().y()
+    # vaut 0, et les deux outils le lisaient comme un cran avant.
+    def geste_horizontal():
+        for fichier, classe in (
+            ("navigationQgsMapTool.py", "navigationMapTool"),
+            ("horsSyncQgsMapTool.py", "horsSyncMapTool"),
+        ):
+            roulette, zooms, emissions, accepte = roulette_outil(
+                dossier_source, fichier, classe, (-120, 0)
+            )
+            assert not zooms and not emissions, (
+                "%s : geste horizontal lu comme un cran (zoom %s, émis %s)"
+                % (classe, zooms, emissions)
+            )
+            assert accepte, "%s : geste horizontal transmis à QGIS" % classe
+
+    noter(echecs, "Geste horizontal : ni zoom ni parallaxe", geste_horizontal)
     return echecs
+
+
+def roulette_outil(dossier_source, fichier, classe_visee, delta):
+    """Exécute wheelEvent() d'un outil de carte sur un geste, avec bouchons."""
+    chemin = os.path.join(dossier_source, fichier)
+    arbre = ast.parse(io.open(chemin, encoding="utf-8").read())
+    classe = next(
+        n for n in arbre.body if isinstance(n, ast.ClassDef) and n.name == classe_visee
+    )
+    corps = [
+        n
+        for n in classe.body
+        if isinstance(n, ast.FunctionDef) and n.name == "wheelEvent"
+    ]
+    zooms, emissions, accepte = [], [], []
+
+    class Paliers:
+        AVANT, ARRIERE = 1, -1
+
+        @staticmethod
+        def zoomerCanevas(_canevas, sens, *_args):
+            zooms.append(sens)
+
+    class Point:
+        def __init__(self, x, y):
+            self._x, self._y = x, y
+
+        def x(self):
+            return self._x
+
+        def y(self):
+            return self._y
+
+    class Evenement:
+        def angleDelta(self):
+            return Point(*delta)
+
+        def modifiers(self):
+            return 0x04000000  # Qt.ControlModifier
+
+        def pos(self):
+            return Point(0, 0)
+
+        def accept(self):
+            accepte.append(True)
+
+    class Signal:
+        def emit(self, *args):
+            emissions.append(args)
+
+    class Canevas:
+        def refresh(self):
+            pass
+
+    class Outil:
+        canvas = Canevas()
+        wheelActivate = Signal()
+        currentMouseCoord = Point(0.0, 0.0)
+
+        def toMapCoordinates(self, pos):
+            return pos
+
+    espace = {
+        "paliersZoom": Paliers,
+        "Qt": type("Qt", (), {"ControlModifier": 0x04000000}),
+        "NAVIGATION_ZOOM_PALIERS": (),
+        "NAVIGATION_ZOOM_FACTEUR_AU_DELA": 1.1,
+    }
+    exec(compile(ast.Module(body=corps, type_ignores=[]), chemin, "exec"), espace)
+    espace["wheelEvent"](Outil(), Evenement())
+    return espace["wheelEvent"], zooms, emissions, accepte
 
 
 if __name__ == "__main__":
