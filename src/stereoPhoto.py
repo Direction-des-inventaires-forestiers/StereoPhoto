@@ -1429,161 +1429,173 @@ class stereoPhoto(object):
         # en cours de remplacement.
         self.isLoadingPair = True
 
-        reprises = self.removeCurrentScene(
-            conserver=(self.currentLeftTIF, self.currentRightTIF)
-        )
+        # Abaissé quoi qu'il arrive : une exception laissait le drapeau levé,
+        # et mouseMoveEvent(), la roulette et le suivi hors synchronisation
+        # sortaient ensuite en silence, la navigation figée jusqu'à la
+        # fermeture de la session. Un .par ou un .tif manquant suffit.
+        try:
+            reprises = self.removeCurrentScene(
+                conserver=(self.currentLeftTIF, self.currentRightTIF)
+            )
 
-        self.graphWindowLeft.ui.graphicsView.resetTransform()
-        self.graphWindowRight.ui.graphicsView.resetTransform()
+            self.graphWindowLeft.ui.graphicsView.resetTransform()
+            self.graphWindowRight.ui.graphicsView.resetTransform()
 
-        self.tSeekLeft = threadShow(
-            self.currentLeftTIF,
-            self.optWindow.rehaussementParam,
-            ds=reprises.pop(self.currentLeftTIF, None),
-        )
-        self.tSeekLeft.newImage.connect(self.graphWindowLeft.addPixmap)
-        self.tSeekLeft.finished.connect(self.seekLeftDone)
+            self.tSeekLeft = threadShow(
+                self.currentLeftTIF,
+                self.optWindow.rehaussementParam,
+                ds=reprises.pop(self.currentLeftTIF, None),
+            )
+            self.tSeekLeft.newImage.connect(self.graphWindowLeft.addPixmap)
+            self.tSeekLeft.finished.connect(self.seekLeftDone)
 
-        self.tSeekRight = threadShow(
-            self.currentRightTIF,
-            self.optWindow.rehaussementParam,
-            ds=reprises.pop(self.currentRightTIF, None),
-        )
-        self.tSeekRight.newImage.connect(self.graphWindowRight.addPixmap)
-        self.tSeekRight.finished.connect(self.seekRightDone)
+            self.tSeekRight = threadShow(
+                self.currentRightTIF,
+                self.optWindow.rehaussementParam,
+                ds=reprises.pop(self.currentRightTIF, None),
+            )
+            self.tSeekRight.newImage.connect(self.graphWindowRight.addPixmap)
+            self.tSeekRight.finished.connect(self.seekRightDone)
 
-        self.fullLeftPicSize = (self.tSeekLeft.width, self.tSeekLeft.height)
-        self.fullRightPicSize = (self.tSeekRight.width, self.tSeekRight.height)
+            self.fullLeftPicSize = (self.tSeekLeft.width, self.tSeekLeft.height)
+            self.fullRightPicSize = (self.tSeekRight.width, self.tSeekRight.height)
 
-        self.leftPictureManager = pictureManager(
-            self.fullLeftPicSize, self.currentLeftPAR
-        )
-        self.rightPictureManager = pictureManager(
-            self.fullRightPicSize, self.currentRightPAR
-        )
+            self.leftPictureManager = pictureManager(
+                self.fullLeftPicSize, self.currentLeftPAR
+            )
+            self.rightPictureManager = pictureManager(
+                self.fullRightPicSize, self.currentRightPAR
+            )
 
-        leftBbox = self.currentParDict[self.leftParID]
-        rightBbox = self.currentParDict[self.rightParID]
+            leftBbox = self.currentParDict[self.leftParID]
+            rightBbox = self.currentParDict[self.rightParID]
 
-        _, bboxOverlap = compute_overlap(leftBbox, rightBbox)
+            _, bboxOverlap = compute_overlap(leftBbox, rightBbox)
 
-        gpzL = self.leftPictureManager.groundPixelSize
-        gpzR = self.rightPictureManager.groundPixelSize
+            gpzL = self.leftPictureManager.groundPixelSize
+            gpzR = self.rightPictureManager.groundPixelSize
 
-        r11L = self.leftPictureManager.r11
-        r12L = self.leftPictureManager.r12
+            r11L = self.leftPictureManager.r11
+            r12L = self.leftPictureManager.r12
 
-        r11R = self.rightPictureManager.r11
-        r12R = self.rightPictureManager.r12
+            r11R = self.rightPictureManager.r11
+            r12R = self.rightPictureManager.r12
 
-        cropValueLeft = self.calculDecoupageAvecRotation(
-            self.fullLeftPicSize, bboxOverlap, leftBbox, gpzL, r11L, r12L
-        )
-        cropValueRight = self.calculDecoupageAvecRotation(
-            self.fullRightPicSize, bboxOverlap, rightBbox, gpzR, r11R, r12R
-        )
+            cropValueLeft = self.calculDecoupageAvecRotation(
+                self.fullLeftPicSize, bboxOverlap, leftBbox, gpzL, r11L, r12L
+            )
+            cropValueRight = self.calculDecoupageAvecRotation(
+                self.fullRightPicSize, bboxOverlap, rightBbox, gpzR, r11R, r12R
+            )
 
-        self.leftPicSize = (
-            cropValueLeft[2] - cropValueLeft[0],
-            cropValueLeft[3] - cropValueLeft[1],
-        )
-        self.rightPicSize = (
-            cropValueRight[2] - cropValueRight[0],
-            cropValueRight[3] - cropValueRight[1],
-        )
+            self.leftPicSize = (
+                cropValueLeft[2] - cropValueLeft[0],
+                cropValueLeft[3] - cropValueLeft[1],
+            )
+            self.rightPicSize = (
+                cropValueRight[2] - cropValueRight[0],
+                cropValueRight[3] - cropValueRight[1],
+            )
 
-        self.dualManager = dualManager(
-            self.leftPictureManager, self.rightPictureManager
-        )
+            self.dualManager = dualManager(
+                self.leftPictureManager, self.rightPictureManager
+            )
 
-        self.tSeekLeft.cropValue = cropValueLeft
-        self.tSeekRight.cropValue = cropValueRight
+            self.tSeekLeft.cropValue = cropValueLeft
+            self.tSeekRight.cropValue = cropValueRight
 
-        self.realCropValueLeft = cropValueLeft
-        self.realCropValueRight = cropValueRight
+            self.realCropValueLeft = cropValueLeft
+            self.realCropValueRight = cropValueRight
 
-        # self.openMNT()
-        coordRect = self.getShowRect()
-        self.optWindow.getMNTWithCoord(coordRect)
+            # self.openMNT()
+            coordRect = self.getShowRect()
+            self.optWindow.getMNTWithCoord(coordRect)
 
-        self.setInitialCursorAltitude()
-        self.setBaseTransform()
+            self.setInitialCursorAltitude()
+            self.setBaseTransform()
 
-        if (
-            ignoreMapTool
-            and self.navigMapTool.curseurLibre
-            and not self.horsSynchronisation
-        ):
-            # Changement de paire en curseur libre : voir la méthode.
-            self.recadrerApresChangementLibre()
-        else:
-            self.setStartingView()
-
-            if not self.horsSynchronisation:
-                # Hors synchronisation, le canevas commande et les vues
-                # suivent : le repousser ici défairait le déplacement que le
-                # photo-interprète vient de faire, et le recadrage qui en
-                # découle rappellerait ce chargement.
-                self.setExtent2Canvas()
-
-        if ignoreMapTool:
-            # Le chargement vient de la navigation elle-même : on remet l'outil
-            # de l'état courant, sans ramener les fenêtres photo au premier plan.
-            if self.horsSynchronisation:
-                # Le suivi tourne aussi sous un outil natif de QGIS
-                # (identification, saisie) : le photo-interprète l'a choisi,
-                # et le remplacer lui ferait perdre une saisie en cours.
-                if self.canvas.mapTool() in (
-                    None,
-                    self.horsSyncMapTool,
-                    self.navigMapTool,
-                ):
-                    self.canvas.setMapTool(self.horsSyncMapTool)
+            if (
+                ignoreMapTool
+                and self.navigMapTool.curseurLibre
+                and not self.horsSynchronisation
+            ):
+                # Changement de paire en curseur libre : voir la méthode.
+                self.recadrerApresChangementLibre()
             else:
-                self.navigMapTool.activateMapTool()
-        else:
-            self.windowHandler("picture")
+                self.setStartingView()
 
-        self.polygonL2Draw = {}
-        self.polygonR2Draw = {}
-        # Le tracé appartient au modèle quitté : ses sommets et ses traits sont
-        # abandonnés. Remettre le seul drapeau à vrai, comme avant, laissait
-        # les sommets dans les accumulateurs et les traits cyan dans les
-        # scènes ; la géométrie suivante enjambait deux modèles.
-        self.annulerTraceEnCours()
+                if not self.horsSynchronisation:
+                    # Hors synchronisation, le canevas commande et les vues
+                    # suivent : le repousser ici défairait le déplacement que le
+                    # photo-interprète vient de faire, et le recadrage qui en
+                    # découle rappellerait ce chargement.
+                    self.setExtent2Canvas()
 
-        LGV = self.graphWindowLeft.ui.graphicsView
-        vpl = LGV.viewport()
-        sceneRectL = LGV.mapToScene(vpl.rect()).boundingRect()
-        realLeftRect = self.graphWindowLeft.imageRoot.mapFromScene(
-            sceneRectL
-        ).boundingRect()
-        self.tSeekLeft.set_SceneRect(realLeftRect)
-        # Le groupe affiché à l'échelle de la vue posée ci-dessus se charge
-        # avant celui qui est masqué.
-        self.tSeekLeft.groupeVisible = self.graphWindowLeft.groupeVisible(
-            self.currentScale
-        )
-        self.tSeekLeft.start(QThread.LowestPriority)
+            if ignoreMapTool:
+                # Le chargement vient de la navigation elle-même : on remet l'outil
+                # de l'état courant, sans ramener les fenêtres photo au premier plan.
+                if self.horsSynchronisation:
+                    # Le suivi tourne aussi sous un outil natif de QGIS
+                    # (identification, saisie) : le photo-interprète l'a choisi,
+                    # et le remplacer lui ferait perdre une saisie en cours.
+                    if self.canvas.mapTool() in (
+                        None,
+                        self.horsSyncMapTool,
+                        self.navigMapTool,
+                    ):
+                        self.canvas.setMapTool(self.horsSyncMapTool)
+                else:
+                    self.navigMapTool.activateMapTool()
+            else:
+                self.windowHandler("picture")
 
-        RGV = self.graphWindowRight.ui.graphicsView
-        vpr = RGV.viewport()
-        sceneRectR = RGV.mapToScene(vpr.rect()).boundingRect()
-        realRigthRect = self.graphWindowRight.imageRoot.mapFromScene(
-            sceneRectR
-        ).boundingRect()
+            self.polygonL2Draw = {}
+            self.polygonR2Draw = {}
+            # Le tracé appartient au modèle quitté : ses sommets et ses traits sont
+            # abandonnés. Remettre le seul drapeau à vrai, comme avant, laissait
+            # les sommets dans les accumulateurs et les traits cyan dans les
+            # scènes ; la géométrie suivante enjambait deux modèles.
+            self.annulerTraceEnCours()
 
-        self.tSeekRight.set_SceneRect(realRigthRect)
-        self.tSeekRight.groupeVisible = self.graphWindowRight.groupeVisible(
-            self.currentScale
-        )
-        self.tSeekRight.start(QThread.LowestPriority)
+            LGV = self.graphWindowLeft.ui.graphicsView
+            vpl = LGV.viewport()
+            sceneRectL = LGV.mapToScene(vpl.rect()).boundingRect()
+            realLeftRect = self.graphWindowLeft.imageRoot.mapFromScene(
+                sceneRectL
+            ).boundingRect()
+            self.tSeekLeft.set_SceneRect(realLeftRect)
+            # Le groupe affiché à l'échelle de la vue posée ci-dessus se charge
+            # avant celui qui est masqué.
+            self.tSeekLeft.groupeVisible = self.graphWindowLeft.groupeVisible(
+                self.currentScale
+            )
+            self.tSeekLeft.start(QThread.LowestPriority)
 
-        if self.enableDraw:
-            self.startPolygonThread()
-            self.majActivationTrace()
+            RGV = self.graphWindowRight.ui.graphicsView
+            vpr = RGV.viewport()
+            sceneRectR = RGV.mapToScene(vpr.rect()).boundingRect()
+            realRigthRect = self.graphWindowRight.imageRoot.mapFromScene(
+                sceneRectR
+            ).boundingRect()
 
-        self.isLoadingPair = False
+            self.tSeekRight.set_SceneRect(realRigthRect)
+            self.tSeekRight.groupeVisible = self.graphWindowRight.groupeVisible(
+                self.currentScale
+            )
+            self.tSeekRight.start(QThread.LowestPriority)
+
+            if self.enableDraw:
+                self.startPolygonThread()
+                self.majActivationTrace()
+        except Exception:
+            self.journal.exception(
+                "Chargement de la paire %s / %s interrompu",
+                getattr(self, "leftParID", None),
+                getattr(self, "rightParID", None),
+            )
+            raise
+        finally:
+            self.isLoadingPair = False
 
     def getQtransform(self, pictureManager: pictureManager):
         r11 = pictureManager.r11
