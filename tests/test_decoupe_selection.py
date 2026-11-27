@@ -84,9 +84,17 @@ class EntiteBouchon:
 
 
 class CoucheBouchon:
-    def __init__(self, selection):
+    def __init__(self, selection, enEdition=False):
         self.selection = list(selection)
         self.appels = []
+        self.enEdition = enEdition
+
+    def isEditable(self):
+        return self.enEdition
+
+    def rollBack(self):
+        self.appels.append("rollBack")
+        self.enEdition = False
 
     def name(self):
         return "peuplements"
@@ -134,6 +142,7 @@ def preparer(source, couche, resultat):
 
     def ouvrirEdition(c):
         ouvertures.append(c)
+        c.enEdition = True
         return True
 
     def avertir_utilisateur(message, *args, **kwargs):
@@ -233,7 +242,27 @@ def casRienCoupe(source):
         echecs.append("message absent ou imprécis : %s" % alertes)
     if any("NothingHappened" in a for a in alertes):
         echecs.append("le message expose le code brut de splitFeatures()")
-    return echecs, "commande défaite, message clair"
+    if "rollBack" not in couche.appels or couche.enEdition:
+        echecs.append(
+            "l'édition ouverte par la coupe reste ouverte : %s" % couche.appels
+        )
+    return echecs, "commande défaite, édition refermée, message clair"
+
+
+def casRienCoupeEditionDejaOuverte(source):
+    couche = CoucheBouchon([EntiteBouchon(True)], enEdition=True)
+    decouper, _alertes, _ouvertures, _coupes = preparer(
+        source, couche, ResultatBouchon.NothingHappened
+    )
+    echecs = []
+    if decouper(couche, SOMMETS) is not False:
+        echecs.append("une coupe sans effet est rapportée comme réussie")
+    if "rollBack" in couche.appels or not couche.enEdition:
+        echecs.append(
+            "l'édition ouverte par l'utilisateur est refermée, ses "
+            "modifications perdues : %s" % couche.appels
+        )
+    return echecs, "édition de l'utilisateur laissée ouverte"
 
 
 def casAucunViderSelection(source):
@@ -266,6 +295,7 @@ CAS = (
     ("sélection non traversée : refus", casSelectionNonTraversee),
     ("sélection traversée : coupe", casSelectionTraversee),
     ("coupe sans effet : message clair", casRienCoupe),
+    ("coupe sans effet, couche déjà en édition", casRienCoupeEditionDejaOuverte),
     ("sélection jamais vidée", casAucunViderSelection),
 )
 

@@ -347,6 +347,13 @@ def decouper(couche, sommets):
     rendus avant l'ouverture de l'édition : la couche n'entre pas en édition et
     la pile d'annulation n'est pas touchée. La sélection est conservée après
     la coupe, pour que la surbrillance des vues photo reste juste.
+
+    Une coupe qui échoue après l'ouverture de l'édition (ligne qui touche la
+    limite de l'entité ou s'arrête à l'intérieur, que la vérification préalable
+    laisse passer) referme l'édition que la coupe a ouverte : sa commande est
+    défaite, le tampon est vide, et la couche revient à l'état où
+    l'utilisateur l'avait laissée. Une édition déjà ouverte par lui reste
+    ouverte, avec ses modifications.
     """
     if len(sommets) < 2:
         avertir_utilisateur("Une ligne de coupe demande au moins deux sommets.")
@@ -369,8 +376,13 @@ def decouper(couche, sommets):
         )
         return False
 
+    editionOuverteIci = not couche.isEditable()
     if not ouvrirEdition(couche):
         return False
+
+    def refermerEditionOuverteIci():
+        if editionOuverteIci and couche.isEditable():
+            couche.rollBack()
 
     commandeOuverte = False
     try:
@@ -398,6 +410,7 @@ def decouper(couche, sommets):
                     "l'extension." % resultat
                 )
             _journal.warning("splitFeatures() a rendu %s", resultat)
+            refermerEditionOuverteIci()
             return False
 
         couche.endEditCommand()
@@ -407,6 +420,7 @@ def decouper(couche, sommets):
             couche.destroyEditCommand()
         _journal.exception("Échec du découpage sur la couche %s", couche.name())
         avertir_utilisateur("Le découpage a échoué. Voir le journal de l'extension.")
+        refermerEditionOuverteIci()
         return False
 
     couche.triggerRepaint()
