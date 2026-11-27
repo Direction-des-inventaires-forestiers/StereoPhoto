@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Test du confinement du curseur au canevas, en mode curseur libre (#60, D-31).
+"""Test du confinement du curseur au canevas (#60, D-31 et D-33).
 
 En curseur libre, le curseur quittait le canevas : il glissait vers la fenêtre
 des vues photo ou hors de QGIS, la navigation cessait de répondre, et la croix
@@ -15,8 +15,11 @@ Quatre familles de cas :
    physiques, avec et sans mise à l'échelle de l'affichage, sur l'écran
    principal et sur un écran secondaire.
 2. `conditionsConfinement()` : le curseur n'est retenu que si la navigation
-   répond en curseur libre et que QGIS a la main, jamais sous un dialogue modal
-   ni quand une autre fenêtre est active.
+   répond et que QGIS a la main, jamais sous un dialogue modal ni quand une
+   autre fenêtre est active. Depuis D-33, il l'est dans les deux modes : en
+   curseur centré, il se perdait dans QGIS sur un geste rapide, le recentrage
+   ne venant qu'après coup. En curseur centré, seulement si le piège à souris
+   agit.
 3. `majConfinement()` et `retenirCurseur()` : le rectangle n'est envoyé au
    système que s'il a changé, le confinement n'est levé que s'il a été posé
    ici, et le repli ramène le curseur au bord du canevas.
@@ -198,6 +201,8 @@ class Outil:
         self.canvas = Canevas()
         self.navigationActive = True
         self.curseurLibre = True
+        # Zone sûre du piège à souris : utilisable par défaut.
+        self.safeRect = object()
         self.confinementPose = False
         self.rectConfine = None
         self.lastMousePos = None
@@ -280,8 +285,16 @@ def cas_conditions(chemin_outil):
     for libelle, modifier, attendu in (
         ("curseur libre, QGIS actif : curseur retenu", lambda o, a: None, True),
         (
-            "navigation synchronisée : pas de confinement",
+            "curseur centré, piège actif : curseur retenu (D-33)",
             lambda o, a: setattr(o, "curseurLibre", False),
+            True,
+        ),
+        (
+            "curseur centré, piège levé : pas de confinement",
+            lambda o, a: (
+                setattr(o, "curseurLibre", False),
+                setattr(o, "safeRect", None),
+            ),
             False,
         ),
         (
@@ -348,7 +361,7 @@ def cas_pose(chemin_outil):
 
     def verifier_rien_a_lever():
         outil = Outil()
-        outil.curseurLibre = False
+        outil.navigationActive = False
         systeme = Systeme()
         preparer(chemin_outil, systeme, Application(outil.canvas.window()))
         outil.majConfinement()

@@ -72,9 +72,10 @@ class navigationMapTool(QgsMapTool):
 
         # Comportement de navigation. False : les photos
         # défilent sous un curseur ramené au centre par recenterMouse().
-        # True : le curseur parcourt les photos sans être ramené au centre,
-        # confiné au canevas (majConfinement()) ; la bande de marge autour de
-        # la zone sûre fait défiler canevas et vues (defilerEnBordure()).
+        # True : le curseur parcourt les photos sans être ramené au centre ;
+        # la bande de marge autour de la zone sûre fait défiler canevas et
+        # vues (defilerEnBordure()). Dans les deux cas, le curseur est confiné
+        # au canevas (majConfinement(), D-33).
         # L'état est posé par stereoPhoto, qui porte le bouton de bascule.
         self.curseurLibre = False
 
@@ -148,13 +149,15 @@ class navigationMapTool(QgsMapTool):
 
             self.traiterPosition(new_pixel_pos)
 
-            # Curseur libre : pas de recentrage. Le curseur reste où la main
-            # l'a mis, borné au canevas, et la bande de marge démarre ou
-            # arrête le défilement. Le confinement est revu à chaque mouvement
+            # Le confinement est revu à chaque mouvement, dans les deux modes,
             # pour suivre une fenêtre déplacée au clavier ; le rectangle étant
             # retenu, l'appel au système n'a lieu que s'il a changé.
+            self.majConfinement()
+
+            # Curseur libre : pas de recentrage. Le curseur reste où la main
+            # l'a mis, borné au canevas, et la bande de marge démarre ou
+            # arrête le défilement.
             if self.curseurLibre:
-                self.majConfinement()
                 self.majDefilement(new_pixel_pos)
                 return False
 
@@ -220,12 +223,20 @@ class navigationMapTool(QgsMapTool):
     def conditionsConfinement(self):
         """Vrai si le curseur doit être retenu dans le canevas.
 
+        Dans les deux modes de navigation (D-33). En curseur centré, le
+        recentrage ne vient qu'après coup : sur un geste rapide, le curseur
+        franchissait le bord du canevas avant l'événement qui l'aurait ramené
+        au centre, et se perdait dans QGIS. Borné par le système, il bute au
+        bord et le mouvement suivant le recentre. Le curseur centré n'est
+        retenu que si le piège à souris agit (zone sûre utilisable) : sans
+        lui, rien ne le ramènerait au centre.
+
         Jamais quand un dialogue modal ou une autre fenêtre a la main : le
         curseur doit pouvoir y répondre.
         """
         return (
             self.navigationActive
-            and self.curseurLibre
+            and (self.curseurLibre or self.safeRect is not None)
             and qApp.applicationState() == Qt.ApplicationActive
             and qApp.activeModalWidget() is None
             and qApp.activeWindow() is self.canvas.window()
