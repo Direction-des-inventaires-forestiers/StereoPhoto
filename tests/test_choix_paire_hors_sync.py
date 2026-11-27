@@ -240,8 +240,8 @@ class ApplicationBouchon:
     def loadNewPair(self, ignoreMapTool=False):
         self.appels.append(("loadNewPair", ignoreMapTool))
 
-    def calculNextPairWithPos(self, rangeX, rangeY, qpoint):
-        self.appels.append(("calculNextPairWithPos", qpoint.x(), qpoint.y()))
+    def calculNextPairWithPos(self, rangeX, rangeY, qpoint, coord=None):
+        self.appels.append(("calculNextPairWithPos", qpoint.x(), qpoint.y(), coord))
 
     # Remplacées à l'assemblage par les méthodes extraites.
     def bordFranchi(self, pointImageGauche):
@@ -384,6 +384,15 @@ def casArbitrage(chemin_app, chemin_dossier, seuil):
         app.buttonPosition is None,
         "le chemin du voisin pose buttonPosition : l'ouverture de la paire "
         "doit rester celle de la vue quittée",
+    )
+    # La position est transmise : sans elle, la paire voisine retenue est la
+    # photo la plus à l'ouest et non celle qui couvre le centre (revue 3B.4).
+    verifier(
+        echecs,
+        app.appels and app.appels[0][3] == centreVoisine,
+        "centre sur un voisin : position non transmise au choix de la paire "
+        "(%r), la paire couvrante n'est pas cherchée",
+        app.appels[0][3] if app.appels else None,
     )
 
     # Bord franchi, centre à trois paires : recherche sur tout le dossier.

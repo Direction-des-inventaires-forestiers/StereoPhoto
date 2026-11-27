@@ -1466,7 +1466,15 @@ class stereoPhoto(object):
             # Le chargement vient de la navigation elle-même : on remet l'outil
             # de l'état courant, sans ramener les fenêtres photo au premier plan.
             if self.horsSynchronisation:
-                self.canvas.setMapTool(self.horsSyncMapTool)
+                # Le suivi tourne aussi sous un outil natif de QGIS
+                # (identification, saisie) : le photo-interprète l'a choisi,
+                # et le remplacer lui ferait perdre une saisie en cours.
+                if self.canvas.mapTool() in (
+                    None,
+                    self.horsSyncMapTool,
+                    self.navigMapTool,
+                ):
+                    self.canvas.setMapTool(self.horsSyncMapTool)
             else:
                 self.navigMapTool.activateMapTool()
         else:
@@ -2897,7 +2905,9 @@ class stereoPhoto(object):
             )
             return
 
-        self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche)
+        # La position est transmise pour que la paire voisine retenue soit
+        # celle qui couvre le centre, comme en navigation synchronisée.
+        self.calculNextPairWithPos(rangeX, rangeY, pointImageGauche, coordCentre)
 
     def voisinsDisponibles(self):
         """Par direction de la photo, vrai si un modèle voisin existe."""
