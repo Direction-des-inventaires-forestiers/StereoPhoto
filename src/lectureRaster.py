@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Accès aux rasters : ouverture, et chargement d'une fenêtre de MNT.
+"""Accès aux rasters : ouverture, fermeture, et chargement d'une fenêtre de MNT.
 
 Les deux fonctions sont ici parce qu'elles servent les mêmes appelants (la
 lecture du MNT par le panneau d'options et par le thread de calcul des
@@ -28,6 +28,7 @@ qui agit désormais dans les deux contextes.
 """
 
 import math
+import threading
 
 import numpy as np
 from osgeo import gdal
@@ -77,6 +78,38 @@ def ouvrir_raster(chemin, mode=gdal.GA_ReadOnly):
         _journal.warning("Raster illisible, écarté : %s", chemin)
 
     return jeu
+
+
+def fermer_en_arriere_plan(jeux):
+    """Ferme des datasets GDAL sur un fil à part, et retourne ce fil.
+
+    La fermeture d'une photo libère ses blocs du cache de GDAL : 860 ms
+    mesurés pour une photo affichée au complet (environ 480 Mo de blocs), soit
+    1,7 s d'interface figée par changement de paire quand elle se faisait sur
+    le fil d'interface. GDAL relâche le verrou de Python pendant cette
+    libération, et le fil d'interface reste disponible (27 ms d'attente au
+    pire, mesuré pendant une fermeture).
+
+    La fonction prend possession des jeux : la liste est vidée avant le départ
+    du fil, pour que la dernière référence soit celle du fil. L'appelant ne
+    doit garder aucune autre référence, sans quoi la fermeture aurait lieu
+    chez lui. Les `None` sont ignorés ; sans jeu à fermer, aucun fil n'est
+    lancé et la fonction retourne `None`.
+
+    Le fil n'est pas un démon : à la sortie de QGIS, Python attend la fin des
+    fermetures plutôt que d'interrompre GDAL au milieu.
+    """
+
+    lot = [jeu for jeu in jeux if jeu is not None]
+    del jeux[:]
+    if not lot:
+        return None
+
+    fil = threading.Thread(
+        target=lot.clear, name="StereoPhoto-fermeture-raster", daemon=False
+    )
+    fil.start()
+    return fil
 
 
 def fenetre_mnt(bande, geo, taille, emprise, nodata, chemin=""):

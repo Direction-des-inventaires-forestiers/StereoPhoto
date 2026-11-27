@@ -197,6 +197,48 @@ def executer(dossier_source):
 
     verifier("motif_echec() : première ligne seulement", echecs, motif)
 
+    # --- fermer_en_arriere_plan() : la fermeture a lieu sur un autre fil ----
+    def fermeture_hors_interface():
+        # Fermée sur le fil d'interface, une photo affichée au complet le
+        # figeait 860 ms (3B.4, #36). La fermeture d'un dataset GDAL a lieu à
+        # la disparition de sa dernière référence : c'est elle qu'on situe.
+        import threading
+
+        espace = {"threading": threading}
+        fermer = extraire_fonctions(
+            os.path.join(dossier_source, "lectureRaster.py"),
+            ("fermer_en_arriere_plan",),
+            espace,
+        )["fermer_en_arriere_plan"]
+
+        fils_de_fermeture = []
+
+        class JeuBouchon:
+            def __del__(self):
+                fils_de_fermeture.append(threading.current_thread())
+
+        jeux = [JeuBouchon(), None, JeuBouchon()]
+        fil = fermer(jeux)
+        assert jeux == [], "la liste de l'appelant garde ses jeux : %r" % jeux
+        assert fil is not None, "aucun fil lancé pour deux jeux"
+        fil.join(5)
+        assert len(fils_de_fermeture) == 2, (
+            "deux jeux attendus fermés, %d constatés" % len(fils_de_fermeture)
+        )
+        assert all(f is not threading.main_thread() for f in fils_de_fermeture), (
+            "un jeu s'est fermé sur le fil appelant"
+        )
+        assert not fil.daemon, (
+            "un fil démon serait interrompu au milieu de GDAL à la sortie"
+        )
+        assert fermer([None]) is None, "un fil lancé sans rien à fermer"
+
+    verifier(
+        "fermer_en_arriere_plan() : fermeture sur un autre fil",
+        echecs,
+        fermeture_hors_interface,
+    )
+
     return echecs + executer_gardes(dossier_source)
 
 

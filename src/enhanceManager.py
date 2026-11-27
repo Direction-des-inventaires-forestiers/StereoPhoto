@@ -494,7 +494,11 @@ class threadShow(QThread):
     # exacts du niveau d'aperçu.
     newImage = pyqtSignal(QImage, float, float, float, float, int)
 
-    def __init__(self, picturePath, listParam, cropValue=None, sceneRect=None):
+    def __init__(self, picturePath, listParam, cropValue=None, sceneRect=None, ds=None):
+        """`ds` reprend un dataset déjà ouvert sur `picturePath` : celui de la
+        photo commune à la paire quittée et à la nouvelle, avec ses blocs
+        encore dans le cache de GDAL. Son fil de lecture précédent doit être
+        terminé, un dataset ne se lisant pas sur deux fils à la fois."""
         super().__init__()
         self.picturePath = picturePath
         self.sceneRect = sceneRect
@@ -517,7 +521,7 @@ class threadShow(QThread):
         # ouvrir_raster() ramène à None les deux conventions d'erreur de GDAL :
         # sans lui, le RuntimeError levé en session QGIS passait devant la garde
         # ci-dessous, qui ne voyait que le retour None.
-        self.ds = ouvrir_raster(self.picturePath)
+        self.ds = ds if ds is not None else ouvrir_raster(self.picturePath)
         # Vérification avant tout accès : elle suivait les trois lignes ci-dessous et
         # ne pouvait donc jamais se déclencher (AttributeError levée avant).
         if self.ds is None:

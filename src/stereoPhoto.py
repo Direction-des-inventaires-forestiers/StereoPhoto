@@ -112,6 +112,7 @@ from .config import (
     EDITION_SELECTION_TOLERANCE_PX,
     NAVIGATION_ARRET_THREAD_DELAI_MAX_MS,
     NAVIGATION_CURSEUR_LIBRE_PAR_DEFAUT,
+    NAVIGATION_JEUX_EN_ATTENTE_MAX,
     NAVIGATION_ECART_ALTITUDE_MNT_MAX_M,
     NAVIGATION_LIMITE_BLOC_AU_DELA,
     NAVIGATION_SUIVI_DELAI_MODELE_MS,
@@ -122,6 +123,7 @@ from .config import (
     GEOMETRY_PEN_WIDTH_PX,
     GEOMETRY_POINT_RADIUS_PX,
 )
+from .lectureRaster import fermer_en_arriere_plan
 from .journal import (
     initialiser_journal,
     fermer_journal,
@@ -679,6 +681,12 @@ class stereoPhoto(object):
         # pas un QThread en cours d'exécution (voir arreterThreadAffichage).
         self.threadsEnArret = []
 
+        # Datasets des photos quittées, fermés à la fin du chargement de la
+        # paire suivante (voir finChargement()), et côtés de cette paire dont
+        # le chargement est terminé.
+        self.jeuxAFermer = []
+        self.cotesCharges = set()
+
         self.polygonL2Draw = {}
         self.polygonR2Draw = {}
 
@@ -750,6 +758,8 @@ class stereoPhoto(object):
             # après la démolition, ses traits ne seraient plus retirables.
             self.annulerTraceEnCours()
             self.removeCurrentScene()
+            # Aucune paire ne suivra : rien à attendre pour fermer.
+            self.fermerJeuxEnAttente()
             self.deleteOldPolygon()
             # L'attribut est retiré avant l'appel de fermeture : ainsi l'état
             # reste cohérent même si cet appel redonne la main à Qt.
@@ -1332,6 +1342,14 @@ class stereoPhoto(object):
 
         restants = [t for t in self.threadsEnArret if t.isRunning()]
         relaches = len(self.threadsEnArret) - len(restants)
+        # Le dataset d'un fil relâché se ferme hors du fil d'interface, comme
+        # dans removeCurrentScene().
+        aFermer = []
+        for thread in self.threadsEnArret:
+            if thread not in restants:
+                aFermer.append(getattr(thread, "ds", None))
+                thread.ds = None
+        fermer_en_arriere_plan(aFermer)
         if relaches:
             self.journal.debug(
                 "%d thread(s) d'affichage relâché(s), %d encore en cours",
@@ -1340,15 +1358,38 @@ class stereoPhoto(object):
             )
         self.threadsEnArret = restants
 
-    def removeCurrentScene(self):
+    def removeCurrentScene(self, conserver=()):
+        """Arrête les fils de lecture et retire les tuiles de la paire courante.
+
+        Retourne les datasets GDAL des photos de `conserver`, par chemin : la
+        photo commune à la paire quittée et à la suivante est reprise par son
+        nouveau fil, avec ses blocs encore dans le cache de GDAL, au lieu
+        d'être fermée puis rouverte et relue. Les autres attendent la fin du
+        chargement de la paire suivante pour être fermés, hors du fil
+        d'interface (voir finChargement()) : fermée ici, une photo affichée
+        au complet figeait l'interface 860 ms, la moitié du changement de
+        paire (3B.4, #36).
+
+        Un fil encore en cours au bout du délai d'arrêt garde son dataset : il
+        le lit peut-être encore. Il est fermé à la purge du fil.
+        """
 
         self.purgerThreadsEnArret()
 
-        self.arreterThreadAffichage(self.tSeekLeft)
-        self.tSeekLeft = None
-
-        self.arreterThreadAffichage(self.tSeekRight)
-        self.tSeekRight = None
+        reprises = {}
+        aFermer = []
+        for cote in ("tSeekLeft", "tSeekRight"):
+            thread = getattr(self, cote)
+            self.arreterThreadAffichage(thread)
+            setattr(self, cote, None)
+            if thread is None or thread in self.threadsEnArret:
+                continue
+            chemin = getattr(thread, "picturePath", None)
+            if chemin in conserver and chemin not in reprises:
+                reprises[chemin] = getattr(thread, "ds", None)
+            else:
+                aFermer.append(getattr(thread, "ds", None))
+            thread.ds = None
 
         # blockSignals() n'atteint pas les tuiles déjà émises et en attente dans
         # la file du fil d'interface. Livrées après resetTileGroup(), elles
@@ -1365,6 +1406,22 @@ class stereoPhoto(object):
 
         QApplication.processEvents()
 
+        # Fermés hors du fil d'interface, les datasets libèrent tout de même
+        # leur mémoire en même temps que lui : lancée ici, la fermeture rendait
+        # la destruction des tuiles quatre à huit fois plus lente (de 60 ms à
+        # 430 ms par vue), puis l'ouverture de la paire suivante. Elle attend
+        # donc la fin du chargement, sauf au-delà du nombre retenu.
+        self.jeuxAFermer.extend(jeu for jeu in aFermer if jeu is not None)
+        del aFermer[:]
+        excedent = len(self.jeuxAFermer) - NAVIGATION_JEUX_EN_ATTENTE_MAX
+        if excedent > 0:
+            anciens = self.jeuxAFermer[:excedent]
+            del self.jeuxAFermer[:excedent]
+            fermer_en_arriere_plan(anciens)
+        self.cotesCharges = set()
+
+        return {chemin: jeu for chemin, jeu in reprises.items() if jeu is not None}
+
     def loadNewPair(self, ignoreMapTool=False):
         # Le drapeau n'était jusqu'ici jamais levé, seulement abaissé : la garde
         # de mouseMoveEvent() et de wheelActionEvent() ne protégeait rien. Un
@@ -1372,19 +1429,25 @@ class stereoPhoto(object):
         # en cours de remplacement.
         self.isLoadingPair = True
 
-        self.removeCurrentScene()
+        reprises = self.removeCurrentScene(
+            conserver=(self.currentLeftTIF, self.currentRightTIF)
+        )
 
         self.graphWindowLeft.ui.graphicsView.resetTransform()
         self.graphWindowRight.ui.graphicsView.resetTransform()
 
         self.tSeekLeft = threadShow(
-            self.currentLeftTIF, self.optWindow.rehaussementParam
+            self.currentLeftTIF,
+            self.optWindow.rehaussementParam,
+            ds=reprises.pop(self.currentLeftTIF, None),
         )
         self.tSeekLeft.newImage.connect(self.graphWindowLeft.addPixmap)
         self.tSeekLeft.finished.connect(self.seekLeftDone)
 
         self.tSeekRight = threadShow(
-            self.currentRightTIF, self.optWindow.rehaussementParam
+            self.currentRightTIF,
+            self.optWindow.rehaussementParam,
+            ds=reprises.pop(self.currentRightTIF, None),
         )
         self.tSeekRight.newImage.connect(self.graphWindowRight.addPixmap)
         self.tSeekRight.finished.connect(self.seekRightDone)
@@ -1956,17 +2019,37 @@ class stereoPhoto(object):
         rectObj.setPen(QPen(color))
         self.graphWindowRight.offboundRectGroup.addToGroup(rectObj)
 
+    # Le signal de fin d'un fil peut arriver sans fil courant : émis juste
+    # avant l'arrêt, il attend dans la file du fil d'interface, que
+    # removeCurrentScene() vide après avoir relâché les fils. Il appartient à
+    # la paire quittée, dont il n'y a plus rien à dessiner. La garde
+    # précédente, hasattr(), était toujours vraie, l'attribut existant dès
+    # l'ouverture.
     def seekLeftDone(self):
+        if self.tSeekLeft is None:
+            return
         if self.enableDraw and self.enableShow:
             self.drawPolygon()
-        if hasattr(self, "tSeekLeft"):
-            self.tSeekLeft.showThreadInProcess = False
+        self.tSeekLeft.showThreadInProcess = False
+        self.finChargement("gauche")
 
     def seekRightDone(self):
+        if self.tSeekRight is None:
+            return
         if self.enableDraw and self.enableShow:
             self.drawPolygon()
-        if hasattr(self, "tSeekRight"):
-            self.tSeekRight.showThreadInProcess = False
+        self.tSeekRight.showThreadInProcess = False
+        self.finChargement("droite")
+
+    def finChargement(self, cote):
+        """Note la fin du chargement d'un côté ; les deux finis, ferme les
+        photos quittées, l'interface n'ayant plus de mémoire à manipuler."""
+        self.cotesCharges.add(cote)
+        if {"gauche", "droite"} <= self.cotesCharges:
+            self.fermerJeuxEnAttente()
+
+    def fermerJeuxEnAttente(self):
+        fermer_en_arriere_plan(self.jeuxAFermer)
 
     # Ouverture de la fenêtre de rehaussement
     def enhanceClick(self):

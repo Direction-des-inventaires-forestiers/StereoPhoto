@@ -97,6 +97,15 @@ NAVIGATION_SUIVI_DELAI_MODELE_MS = 250
 # interrompre le processus par Qt, et non l'attente.
 NAVIGATION_ARRET_THREAD_DELAI_MAX_MS = 5000
 
+# Nombre maximal (datasets) de photos quittées en attente de fermeture. Leur
+# fermeture attend la fin du chargement de la paire suivante : lancée pendant,
+# elle libère de la mémoire en même temps que le fil d'interface, et le
+# changement de paire passait de 0,3 s à 1,8 s (mesuré en session). Sur une
+# suite de changements plus rapide que les chargements, les plus anciennes
+# sont fermées sans attendre au-delà de ce nombre, pour borner la mémoire
+# retenue.
+NAVIGATION_JEUX_EN_ATTENTE_MAX = 2
+
 # Diagnostic du piège à souris : intervalle (secondes) entre deux traces du
 # nombre de recentrages, et taux (recentrages par seconde) au-delà duquel la
 # trace passe d'un message de mise au point à un message d'information.

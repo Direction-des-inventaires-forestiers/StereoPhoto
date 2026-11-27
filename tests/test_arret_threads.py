@@ -107,6 +107,8 @@ class ThreadBouchon:
         self.keepRunning = True
         self.signaux_coupes = False
         self.attentes = []
+        self.picturePath = None
+        self.ds = None
 
     def isRunning(self):
         return self._tourne
@@ -129,6 +131,20 @@ class ApplicationBouchon:
         self.tSeekLeft = None
         self.tSeekRight = None
         self.groupes_reinitialises = []
+        # Lots remis à fermer_en_arriere_plan(), dans l'ordre.
+        self.lots_fermes = []
+        self.jeuxAFermer = []
+        self.cotesCharges = set()
+
+
+def fermeture_bouchon(app):
+    """fermer_en_arriere_plan() : note le lot et le vide, comme l'original."""
+
+    def fermer(jeux):
+        app.lots_fermes.append([j for j in jeux if j is not None])
+        del jeux[:]
+
+    return fermer
 
 
 def verifier(libelle, echecs, controle):
@@ -145,6 +161,7 @@ def verifier(libelle, echecs, controle):
 
 
 DELAI_DE_REPLI = 5000
+ATTENTE_DE_REPLI = 2
 
 
 def monter(dossier_source, methodes_voulues=METHODES):
@@ -160,6 +177,10 @@ def monter(dossier_source, methodes_voulues=METHODES):
         delai = lire_constante(chemin_config, "NAVIGATION_ARRET_THREAD_DELAI_MAX_MS")
     except AssertionError:
         delai = DELAI_DE_REPLI
+    try:
+        attente = lire_constante(chemin_config, "NAVIGATION_JEUX_EN_ATTENTE_MAX")
+    except AssertionError:
+        attente = ATTENTE_DE_REPLI
 
     class ApplicationBouchonQt:
         """QApplication : seul processEvents() est sollicité."""
@@ -168,14 +189,17 @@ def monter(dossier_source, methodes_voulues=METHODES):
         def processEvents():
             return None
 
+    journal = JournalBouchon()
+    app = ApplicationBouchon(journal)
     espace = {
         "NAVIGATION_ARRET_THREAD_DELAI_MAX_MS": delai,
+        "NAVIGATION_JEUX_EN_ATTENTE_MAX": attente,
         "QApplication": ApplicationBouchonQt,
         "hasattr": hasattr,
+        "fermer_en_arriere_plan": fermeture_bouchon(app),
     }
     methodes = extraire_methodes(chemin_app, "stereoPhoto", methodes_voulues, espace)
-    journal = JournalBouchon()
-    return methodes, ApplicationBouchon(journal), journal, delai
+    return methodes, app, journal, delai
 
 
 def executer(dossier_source):
@@ -342,15 +366,22 @@ def executer(dossier_source):
             def resetTileGroup(self):
                 ordre.append("groupes neufs %s" % self.cote)
 
+        app = ApplicationBouchon(JournalBouchon())
+
+        def fermer(jeux):
+            ordre.append("fermeture")
+            del jeux[:]
+
         espace = {
             "NAVIGATION_ARRET_THREAD_DELAI_MAX_MS": DELAI_DE_REPLI,
+            "NAVIGATION_JEUX_EN_ATTENTE_MAX": ATTENTE_DE_REPLI,
             "QApplication": FileBouchon,
             "hasattr": hasattr,
+            "fermer_en_arriere_plan": fermer,
         }
         retirer = extraire_methodes(
             chemin_app, "stereoPhoto", ("removeCurrentScene",), espace
         )["removeCurrentScene"]
-        app = ApplicationBouchon(JournalBouchon())
         app.arreterThreadAffichage = lambda t: ordre.append("arrêt")
         app.purgerThreadsEnArret = lambda: None
         app.graphWindowLeft = FenetreBouchon("gauche")
@@ -370,9 +401,16 @@ def executer(dossier_source):
         assert avant.index("file vidée") > max(
             i for i, e in enumerate(avant) if e == "arrêt"
         ), "la file est vidée avant l'arrêt d'un fil : %r" % ordre
+        # Lancée avant la destruction des tuiles, la fermeture des datasets
+        # la rendait quatre à huit fois plus lente (mémoire libérée des deux
+        # côtés à la fois, 3B.4, #36).
+        dernier_reset = max(i for i, e in enumerate(ordre) if e.startswith("groupes"))
+        assert "fermeture" not in ordre[:dernier_reset], (
+            "une fermeture de datasets précède le retrait des tuiles : %r" % ordre
+        )
 
     verifier(
-        "removeCurrentScene() : file vidée avant les groupes neufs",
+        "removeCurrentScene() : file vidée avant les groupes, sans fermeture",
         echecs,
         file_videe_avant_groupes,
     )
@@ -416,6 +454,227 @@ def executer(dossier_source):
         "removeCurrentScene() attend un thread en cours, drapeau faux",
         echecs,
         scene_attend_thread_en_cours,
+    )
+
+    # --- Photo commune aux deux paires : reprise, l'autre fermée à part ----
+    def photo_commune_reprise():
+        # La fermeture d'une photo affichée au complet figeait l'interface
+        # 860 ms, et la photo commune aux deux paires était fermée puis
+        # rouverte (3B.4, #36).
+        methodes, app, journal, delai = monter(dossier_source)
+        retirer = methodes["removeCurrentScene"]
+        app.arreterThreadAffichage = lambda t: methodes["arreterThreadAffichage"](
+            app, t
+        )
+        app.purgerThreadsEnArret = lambda: methodes["purgerThreadsEnArret"](app)
+        gauche = ThreadBouchon(tourne=True, drapeau=True)
+        gauche.picturePath, gauche.ds = "053.tif", "jeu 053"
+        droite = ThreadBouchon(tourne=True, drapeau=True)
+        droite.picturePath, droite.ds = "052.tif", "jeu 052"
+        app.tSeekLeft, app.tSeekRight = gauche, droite
+
+        reprises = retirer(app, conserver=("052.tif", "051.tif"))
+
+        assert reprises == {"052.tif": "jeu 052"}, (
+            "seule la photo commune est reprise : %r" % (reprises,)
+        )
+        assert app.jeuxAFermer == ["jeu 053"] and app.lots_fermes == [], (
+            "la photo quittée doit attendre la fin du chargement suivant pour "
+            "être fermée : en attente %r, fermés %r"
+            % (app.jeuxAFermer, app.lots_fermes)
+        )
+        assert gauche.ds is None and droite.ds is None, (
+            "les fils arrêtés gardent une référence au dataset : la fermeture "
+            "aurait lieu à leur destruction, sur le fil d'interface"
+        )
+
+    verifier(
+        "Photo commune reprise, l'autre mise en attente de fermeture",
+        echecs,
+        photo_commune_reprise,
+    )
+
+    # --- Sans chemin à garder : tout est fermé à part ----------------------
+    def tout_ferme_a_part():
+        methodes, app, journal, delai = monter(dossier_source)
+        retirer = methodes["removeCurrentScene"]
+        app.arreterThreadAffichage = lambda t: methodes["arreterThreadAffichage"](
+            app, t
+        )
+        app.purgerThreadsEnArret = lambda: methodes["purgerThreadsEnArret"](app)
+        gauche = ThreadBouchon(tourne=False, drapeau=False)
+        gauche.picturePath, gauche.ds = "053.tif", "jeu 053"
+        droite = ThreadBouchon(tourne=False, drapeau=False)
+        droite.picturePath, droite.ds = "052.tif", "jeu 052"
+        app.tSeekLeft, app.tSeekRight = gauche, droite
+
+        reprises = retirer(app)
+
+        assert reprises == {}, "rien à reprendre sans chemin : %r" % (reprises,)
+        assert app.jeuxAFermer == ["jeu 053", "jeu 052"] and not app.lots_fermes, (
+            "les deux datasets doivent attendre : en attente %r, fermés %r"
+            % (app.jeuxAFermer, app.lots_fermes)
+        )
+
+    verifier(
+        "Sans photo commune : les deux en attente de fermeture",
+        echecs,
+        tout_ferme_a_part,
+    )
+
+    # --- Suite rapide de changements : l'attente reste bornée -------------
+    def attente_bornee():
+        methodes, app, journal, delai = monter(dossier_source)
+        retirer = methodes["removeCurrentScene"]
+        app.arreterThreadAffichage = lambda t: methodes["arreterThreadAffichage"](
+            app, t
+        )
+        app.purgerThreadsEnArret = lambda: methodes["purgerThreadsEnArret"](app)
+        app.jeuxAFermer = ["jeu 055", "jeu 054"]
+        app.cotesCharges = {"gauche"}
+        gauche = ThreadBouchon(tourne=False, drapeau=False)
+        gauche.picturePath, gauche.ds = "053.tif", "jeu 053"
+        app.tSeekLeft = gauche
+
+        retirer(app)
+
+        assert app.lots_fermes == [["jeu 055"]], (
+            "au-delà de l'attente permise, le plus ancien doit être fermé tout de "
+            "suite : %r" % (app.lots_fermes,)
+        )
+        assert app.jeuxAFermer == ["jeu 054", "jeu 053"], "en attente : %r" % (
+            app.jeuxAFermer,
+        )
+        assert app.cotesCharges == set(), (
+            "les côtés chargés de la paire quittée ne valent pas pour la suivante"
+        )
+
+    verifier("Suite rapide de changements : attente bornée", echecs, attente_bornee)
+
+    # --- Fin du chargement des deux côtés : fermeture des photos quittées --
+    def fermeture_a_la_fin_du_chargement():
+        app = ApplicationBouchon(JournalBouchon())
+        espace = {"fermer_en_arriere_plan": fermeture_bouchon(app)}
+        m = extraire_methodes(
+            chemin_app,
+            "stereoPhoto",
+            ("finChargement", "fermerJeuxEnAttente"),
+            espace,
+        )
+        app.fermerJeuxEnAttente = lambda: m["fermerJeuxEnAttente"](app)
+        app.jeuxAFermer = ["jeu 053"]
+
+        m["finChargement"](app, "gauche")
+        assert not app.lots_fermes, (
+            "fermeture lancée alors qu'un côté charge encore : la mémoire "
+            "libérée ralentit l'affichage des tuiles"
+        )
+        m["finChargement"](app, "droite")
+        assert app.lots_fermes == [["jeu 053"]] and app.jeuxAFermer == [], (
+            "les deux côtés chargés, la photo quittée doit être fermée : "
+            "fermés %r, en attente %r" % (app.lots_fermes, app.jeuxAFermer)
+        )
+
+    verifier(
+        "Fin du chargement des deux côtés : photos quittées fermées",
+        echecs,
+        fermeture_a_la_fin_du_chargement,
+    )
+
+    # --- Fermeture de session : rien ne reste en attente --------------------
+    def session_fermee_sans_attente():
+        arbre = ast.parse(io.open(chemin_app, encoding="utf-8").read())
+        methode = next(
+            n
+            for n in ast.walk(arbre)
+            if isinstance(n, ast.FunctionDef) and n.name == "closeAllSideWindows"
+        )
+        appels = [
+            n.func.attr
+            for n in ast.walk(methode)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        ]
+        assert "fermerJeuxEnAttente" in appels and appels.index(
+            "fermerJeuxEnAttente"
+        ) > appels.index("removeCurrentScene"), (
+            "à la fermeture de session, aucune paire ne suit : les photos en "
+            "attente doivent être fermées après removeCurrentScene()"
+        )
+
+    verifier(
+        "Fermeture de session : photos en attente fermées",
+        echecs,
+        session_fermee_sans_attente,
+    )
+
+    # --- Fil encore en cours : son dataset ne se reprend ni ne se ferme ----
+    def fil_en_cours_garde_son_jeu():
+        methodes, app, journal, delai = monter(dossier_source)
+        retirer = methodes["removeCurrentScene"]
+        app.arreterThreadAffichage = lambda t: methodes["arreterThreadAffichage"](
+            app, t
+        )
+        app.purgerThreadsEnArret = lambda: methodes["purgerThreadsEnArret"](app)
+        bloque = ThreadBouchon(tourne=True, drapeau=True, fin_a_l_attente=False)
+        bloque.picturePath, bloque.ds = "052.tif", "jeu 052"
+        app.tSeekLeft = bloque
+
+        reprises = retirer(app, conserver=("052.tif",))
+
+        assert reprises == {}, (
+            "un fil encore en cours lit peut-être son dataset : il ne doit pas "
+            "passer au fil suivant : %r" % (reprises,)
+        )
+        assert bloque.ds == "jeu 052" and not any(app.lots_fermes), (
+            "le dataset d'un fil en cours ne doit pas être fermé : %r"
+            % (app.lots_fermes,)
+        )
+
+        bloque._tourne = False
+        methodes["purgerThreadsEnArret"](app)
+
+        assert ["jeu 052"] in app.lots_fermes and bloque.ds is None, (
+            "à la purge, le dataset du fil terminé doit être fermé à part : %r"
+            % (app.lots_fermes,)
+        )
+
+    verifier(
+        "Fil en cours : dataset gardé, fermé à part à la purge",
+        echecs,
+        fil_en_cours_garde_son_jeu,
+    )
+
+    # --- Fin de fil livrée au vidage de la file, sans fil courant ---------
+    def fin_de_fil_sans_fil_courant():
+        # Émis juste avant l'arrêt, le signal finished attend dans la file ;
+        # removeCurrentScene() la vide après avoir relâché les fils. La garde
+        # hasattr() était toujours vraie : AttributeError constatée en
+        # session le 2026-11-27.
+        espace = {"hasattr": hasattr}
+        fins = extraire_methodes(
+            chemin_app, "stereoPhoto", ("seekLeftDone", "seekRightDone"), espace
+        )
+        app = ApplicationBouchon(JournalBouchon())
+        app.enableDraw = app.enableShow = True
+        dessins = []
+        app.drawPolygon = lambda: dessins.append(1)
+        app.finChargement = lambda cote: None
+
+        fins["seekLeftDone"](app)
+        fins["seekRightDone"](app)
+
+        assert not dessins, "géométries redessinées pour une paire quittée"
+
+        app.tSeekLeft = ThreadBouchon(tourne=False, drapeau=True)
+        fins["seekLeftDone"](app)
+        assert app.tSeekLeft.showThreadInProcess is False and dessins == [1], (
+            "la fin du fil courant doit redessiner et baisser le drapeau"
+        )
+
+    verifier(
+        "Fin de fil sans fil courant : ignorée sans erreur",
+        echecs,
+        fin_de_fil_sans_fil_courant,
     )
 
     # --- Garde permanente : plus aucune décision prise sur le drapeau ------
