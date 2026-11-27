@@ -49,6 +49,7 @@ ALTITUDE_HERITEE = 45.35
 CENTRE_DECOUPE = (7000.0, 7000.0)
 COORD_CENTRE = (379785.2, 5391566.7)
 COORD_VUE_MEMORISEE = (380100.0, 5391200.0)
+COORD_VISEE = (381420.0, 5392310.0)
 
 
 def lire(chemin):
@@ -134,10 +135,18 @@ class ManagerBouchon:
 
 
 class ApplicationBouchon:
-    def __init__(self, altitudeCurseur, altitudeSol, mntCharge=True, vueMemorisee=()):
+    def __init__(
+        self,
+        altitudeCurseur,
+        altitudeSol,
+        mntCharge=True,
+        vueMemorisee=(),
+        positionVisee=None,
+    ):
         self.journal = JournalBouchon()
         self.cursorAltitude = altitudeCurseur
         self.lastCurrentView = vueMemorisee
+        self.buttonPosition = positionVisee
         self.optWindow = OptWindowBouchon(altitudeSol, mntCharge)
         self.leftPictureManager = ManagerBouchon()
         self.leftParID = "q16033_053_rgb"
@@ -303,6 +312,29 @@ def executer(dossier_source):
         "Le MNT est lu là où la vue va se poser",
         echecs,
         position_lue_suit_la_vue,
+    )
+
+    # --- Une position visée passe avant la vue mémorisée --------------------
+    def position_visee_avant_vue_memorisee():
+        # Ouverture sur le canevas ou saut hors synchronisation : la cascade a
+        # lu le sol sous la position visée, la vue mémorisée est ailleurs dans
+        # la même paire, sur un autre relief.
+        app = ApplicationBouchon(
+            ALTITUDE_SOL,
+            ALTITUDE_HERITEE,
+            vueMemorisee=COORD_VUE_MEMORISEE + (ALTITUDE_HERITEE, 1.0),
+            positionVisee=COORD_VISEE,
+        )
+        accorder(app, CENTRE_DECOUPE)
+        assert app.optWindow.positionsLues == [COORD_VISEE], (
+            "le MNT est lu en %r au lieu de la position visée %r"
+            % (app.optWindow.positionsLues, COORD_VISEE)
+        )
+
+    verifier(
+        "Position visée : lue avant la vue mémorisée",
+        echecs,
+        position_visee_avant_vue_memorisee,
     )
 
     # --- La confrontation a bien lieu au chargement de la paire -------------

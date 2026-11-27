@@ -2465,7 +2465,14 @@ class stereoPhoto(object):
         if self.optWindow.mntArr is None or self.cursorAltitude is None:
             return
 
-        if self.lastCurrentView:
+        # Même ordre que la cascade et que setStartingView() : la position
+        # visée (canevas, bouton, suivi hors synchronisation) passe avant la
+        # vue mémorisée. Lu à la vue mémorisée, le sol d'une autre position de
+        # la paire remplaçait l'altitude que la cascade venait de lire sous la
+        # position visée.
+        if self.buttonPosition:
+            position = self.buttonPosition
+        elif self.lastCurrentView:
             position = self.lastCurrentView[:2]
         else:
             position = self.leftPictureManager.pixelToCoord(
