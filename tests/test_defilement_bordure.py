@@ -584,6 +584,10 @@ def cas_limite_bloc(chemin_app):
         "directionProchainModele": espaceOrientation["directionProchainModele"],
         "coordSurUnModele": espaceGestion["coordSurUnModele"],
         "PAR_CAMERA_ORIENTATION_TOLERANCE_DEG": 20,
+        "NAVIGATION_LIMITE_BLOC_AU_DELA": lire_constantes(
+            os.path.join(os.path.dirname(chemin_app), "config.py"),
+            "NAVIGATION_LIMITE_BLOC_",
+        )["NAVIGATION_LIMITE_BLOC_AU_DELA"],
     }
     methodes = extraire_methodes(
         chemin_app,
@@ -605,9 +609,10 @@ def cas_limite_bloc(chemin_app):
     for nom, fonction in methodes.items():
         setattr(App, nom, fonction)
 
-    def monter(voisins):
+    def monter(voisins, trace=False):
         app = App()
         app.horsSynchronisation = False
+        app.traceEnCours = trace
         app.leftPictureManager.kappa = 0.0
         # Cadrage de 4000 px de côté : marge de 2 %, soit 80 px.
         app.realCropValueLeft = (0, 0, 4000, 4000)
@@ -640,9 +645,51 @@ def cas_limite_bloc(chemin_app):
         app.navigMapTool.currentMouseCoord = Point(300000.0, 5400970.0)
         return app
 
-    def verifier(voisins, dx, dy, attendu):
-        obtenu = monter(voisins).limiterPasDefilement(dx, dy)
+    def verifier(voisins, dx, dy, attendu, trace=False, auDela=False, y=5400970.0):
+        app = monter(voisins, trace)
+        app.navigMapTool.currentMouseCoord = Point(300000.0, y)
+        obtenu = app.limiterPasDefilement(dx, dy, auDelaDuCadrage=auDela)
         assert obtenu == attendu, "attendu %s, obtenu %s" % (attendu, obtenu)
+
+    # Curseur centré (D-34) : la limite d'un bord sans voisin est reculée
+    # au-delà du cadrage, de la fraction NAVIGATION_LIMITE_BLOC_AU_DELA
+    # (200 px pour un cadrage de 4000 px à 5 %). Pixel y = (5401000 - y) / 0,5.
+    marge = 4000 * espace["NAVIGATION_LIMITE_BLOC_AU_DELA"]
+    for libelle, y, attendu in (
+        ("curseur centré : la croix passe le bord de l'image", 5400970.0, (0.0, 10.0)),
+        (
+            "curseur centré : retenue à la marge au-delà du bord",
+            5401000.0 + (marge - 10) * 0.5,
+            (0.0, 0.0),
+        ),
+        (
+            "curseur centré, au-delà de la marge : le retour passe",
+            5401000.0 + (marge + 100) * 0.5,
+            None,
+        ),
+    ):
+        if attendu is None:
+            noter(
+                echecs,
+                libelle,
+                lambda y=y: verifier(None, 0.0, -10.0, (0.0, -10.0), auDela=True, y=y),
+            )
+        else:
+            noter(
+                echecs,
+                libelle,
+                lambda y=y, attendu=attendu: verifier(
+                    None, 0.0, 10.0, attendu, auDela=True, y=y
+                ),
+            )
+
+    # Pendant un tracé, aucune paire ne se charge : le voisin ne compte pas, et
+    # le pas qui emmènerait la croix hors de l'image est retenu (revue 3B.4).
+    noter(
+        echecs,
+        "tracé en cours : le pas vers un voisin est retenu",
+        lambda: verifier("proche", 0.0, 10.0, (0.0, 0.0), trace=True),
+    )
 
     for libelle, voisins, pas, attendu in (
         (
@@ -691,6 +738,109 @@ def cas_limite_bloc(chemin_app):
         )
 
     noter(echecs, "limite du bloc posée sur l'outil", verifier_branchement)
+    return echecs
+
+
+def cas_curseur_centre(chemin_outil):
+    """Curseur centré : le mouvement est retenu à la limite du bloc (D-34).
+
+    En curseur centré, le canevas suivait la souris au-delà du dernier modèle.
+    `retenirALaLimiteDuBloc()` soumet le déplacement à la même limite que le
+    défilement du curseur libre, et remet le curseur au point retenu.
+    """
+    echecs = []
+
+    class Vue:
+        def mapToGlobal(self, point):
+            return Point(point.x() + 1000, point.y() + 500)
+
+    class CanevasPixel:
+        """Un pixel vaut une unité de carte, y vers le bas comme à l'écran."""
+
+        def viewport(self):
+            return Vue()
+
+    class Minuteur:
+        appels = []
+
+        @classmethod
+        def singleShot(cls, delai, fonction):
+            cls.appels.append(delai)
+
+    espace = {
+        "QgsPointXY": Point,
+        "QPoint": Point,
+        "QCursor": Curseur,
+        "QTimer": Minuteur,
+        "round": round,
+    }
+    methode = extraire_methodes(
+        chemin_outil, "navigationMapTool", ("retenirALaLimiteDuBloc",), espace
+    )["retenirALaLimiteDuBloc"]
+
+    class OutilCentre:
+        def __init__(self, limiter):
+            self.canvas = CanevasPixel()
+            self.limiterPas = limiter
+            self.currentMouseCoord = Point(100.0, 100.0)
+            self.ignoringSyntheticMove = False
+
+        def toMapCoordinates(self, pixel):
+            return Point(float(pixel.x()), float(pixel.y()))
+
+        def toCanvasCoordinates(self, point):
+            return Point(point.x(), point.y())
+
+        def clearSyntheticGuard(self):
+            self.ignoringSyntheticMove = False
+
+    def verifier_libre_passage():
+        Curseur.deplacements = []
+        outil = OutilCentre(lambda dx, dy, **k: (dx, dy))
+        pixel = Point(130, 90)
+        rendu = methode(outil, pixel)
+        assert rendu is pixel, "le pixel est modifié alors que rien n'est retenu"
+        assert not Curseur.deplacements, "le curseur est déplacé sans raison"
+
+    noter(
+        echecs,
+        "curseur centré, dans le bloc : mouvement intact",
+        verifier_libre_passage,
+    )
+
+    def verifier_retenu():
+        Curseur.deplacements = []
+        # Le limiteur annule la composante y, vers un bord sans voisin.
+        demandes = []
+        outil = OutilCentre(lambda dx, dy, **k: demandes.append(k) or (dx, 0.0))
+        rendu = methode(outil, Point(130, 90))
+        assert (rendu.x(), rendu.y()) == (130, 100), (
+            "pixel retenu (%s, %s) au lieu de (130, 100)" % (rendu.x(), rendu.y())
+        )
+        assert len(Curseur.deplacements) == 1, "le curseur n'est pas remis en place"
+        remis = Curseur.deplacements[0]
+        assert (remis.x(), remis.y()) == (1130, 600), "curseur remis au mauvais point"
+        assert demandes == [{"auDelaDuCadrage": True}], (
+            "la limite du curseur centré n'est pas reculée au-delà du cadrage"
+        )
+        assert outil.ignoringSyntheticMove, (
+            "le déplacement du curseur n'est pas marqué synthétique : le filtre "
+            "le traiterait comme un geste"
+        )
+
+    noter(
+        echecs,
+        "curseur centré, au bord du bloc : retenu le long du bord",
+        verifier_retenu,
+    )
+
+    def verifier_sans_limiteur():
+        Curseur.deplacements = []
+        outil = OutilCentre(None)
+        pixel = Point(130, 90)
+        assert methode(outil, pixel) is pixel and not Curseur.deplacements
+
+    noter(echecs, "sans limite posée : mouvement intact", verifier_sans_limiteur)
     return echecs
 
 
@@ -894,6 +1044,7 @@ def executer(dossier_source):
     echecs += cas_pas(constantes)
     echecs += cas_vues(chemin_app)
     echecs += cas_gardes(chemin_outil, chemin_app)
+    echecs += cas_curseur_centre(chemin_outil)
     return echecs
 
 

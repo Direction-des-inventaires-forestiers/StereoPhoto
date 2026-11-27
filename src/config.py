@@ -74,6 +74,13 @@ NAVIGATION_ZONE_SURE_ALERTE_DELAI_MS = 1500
 NAVIGATION_DEFILEMENT_VITESSE_MAX_PX_S = 800
 NAVIGATION_DEFILEMENT_INTERVALLE_MS = 30
 
+# Limite du bloc de photos en curseur centré (D-34), en fraction du cadrage du
+# modèle, au-delà de son bord. En curseur centré, la croix est au centre de la
+# vue : retenue au cadrage même, elle n'atteignait jamais le bord de l'image.
+# Elle peut donc le franchir de cette marge vers un bord sans voisin, comme le
+# curseur libre atteint le bord de sa vue. Valeur à confirmer aux essais.
+NAVIGATION_LIMITE_BLOC_AU_DELA = 0.05
+
 # Délai (millisecondes) d'immobilité du canevas avant que le suivi hors
 # synchronisation décide s'il faut changer de modèle. Le recadrage des vues,
 # lui, reste immédiat à chaque mouvement. Un déplacement continu traverse

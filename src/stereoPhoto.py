@@ -113,6 +113,7 @@ from .config import (
     NAVIGATION_ARRET_THREAD_DELAI_MAX_MS,
     NAVIGATION_CURSEUR_LIBRE_PAR_DEFAUT,
     NAVIGATION_ECART_ALTITUDE_MNT_MAX_M,
+    NAVIGATION_LIMITE_BLOC_AU_DELA,
     NAVIGATION_SUIVI_DELAI_MODELE_MS,
     NAVIGATION_ZOOM_NIVEAUX,
     PAR_CAMERA_ORIENTATION_TOLERANCE_DEG,
@@ -2918,8 +2919,8 @@ class stereoPhoto(object):
             "R": bool(self.currentRightID),
         }
 
-    def limiterPasDefilement(self, dx, dy):
-        """Pas de défilement en bordure, retenu à la limite du bloc de photos.
+    def limiterPasDefilement(self, dx, dy, auDelaDuCadrage=False):
+        """Pas de déplacement retenu à la limite du bloc de photos.
 
         Posée sur l'outil de navigation, qui l'appelle avant chaque pas du
         curseur libre. Au-delà du dernier modèle, rien ne se charge : le
@@ -2930,6 +2931,12 @@ class stereoPhoto(object):
         couvre cette position, elle est annulée. L'autre composante reste, et le défilement glisse le long
         du bord. Vers un bord qui a un voisin, le pas passe : c'est lui qui
         déclenche le changement de paire.
+
+        `auDelaDuCadrage`, posé par le curseur centré (D-34), recule la limite
+        d'un bord sans voisin au-delà du cadrage, de la marge
+        NAVIGATION_LIMITE_BLOC_AU_DELA : la croix, au centre de la vue, doit
+        pouvoir atteindre le bord de l'image. Le curseur libre garde la limite
+        du cadrage, son curseur allant déjà jusqu'au bord de la vue.
 
         Rend le pas (dx, dy), éventuellement réduit.
         """
@@ -2943,6 +2950,20 @@ class stereoPhoto(object):
             px, py = self.leftPictureManager.coordToPixel(coord, self.cursorAltitude)
             point = QPointF(px, py)
             rangeX, rangeY, horsCadre = self.bordFranchi(point)
+            if auDelaDuCadrage:
+                margeX = self.leftPicSize[0] * NAVIGATION_LIMITE_BLOC_AU_DELA
+                margeY = self.leftPicSize[1] * NAVIGATION_LIMITE_BLOC_AU_DELA
+                rangeX = (
+                    self.realCropValueLeft[0] - margeX,
+                    self.realCropValueLeft[2] + margeX,
+                )
+                rangeY = (
+                    self.realCropValueLeft[1] - margeY,
+                    self.realCropValueLeft[3] + margeY,
+                )
+                horsCadre = not (
+                    rangeX[0] < px < rangeX[1] and rangeY[0] < py < rangeY[1]
+                )
             if not horsCadre:
                 return 0.0, False
             exces = (
@@ -2953,7 +2974,13 @@ class stereoPhoto(object):
             )
             # Même décision que le changement de paire : un voisin qui ne
             # couvre pas la position ne sera pas chargé, le pas est retenu.
-            sansVoisin = self.directionCouvrante(rangeX, rangeY, point, coord) is None
+            # Pendant un tracé, aucune paire ne se charge (mouseMoveEvent) :
+            # tout bord est alors une limite, sans quoi le pas emmenait la
+            # croix hors de l'image et les sommets dans le vide.
+            sansVoisin = (
+                self.traceEnCours
+                or self.directionCouvrante(rangeX, rangeY, point, coord) is None
+            )
             return exces, sansVoisin
 
         base = (souris.x(), souris.y())

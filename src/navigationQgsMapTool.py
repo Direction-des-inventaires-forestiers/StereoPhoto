@@ -147,6 +147,13 @@ class navigationMapTool(QgsMapTool):
 
             new_pixel_pos = event.pos()
 
+            # Curseur centré : le mouvement de la main passe par la même limite
+            # du bloc de photos que le défilement du curseur libre (D-34). Sans
+            # elle, le canevas suivait la souris au-delà du dernier modèle, dans
+            # une zone sans image.
+            if not self.curseurLibre:
+                new_pixel_pos = self.retenirALaLimiteDuBloc(new_pixel_pos)
+
             self.traiterPosition(new_pixel_pos)
 
             # Le confinement est revu à chaque mouvement, dans les deux modes,
@@ -186,6 +193,35 @@ class navigationMapTool(QgsMapTool):
             self.majConfinement()
 
         return False
+
+    def retenirALaLimiteDuBloc(self, pixel):
+        """Position du curseur centré, retenue à la limite du bloc de photos.
+
+        Le déplacement depuis la dernière coordonnée est soumis à `limiterPas`,
+        comme un pas de défilement du curseur libre. S'il est réduit, le
+        curseur est remis au point retenu, par un déplacement synthétique que
+        le filtre ignore. Rend le pixel à traiter.
+        """
+        if self.limiterPas is None or self.currentMouseCoord is None:
+            return pixel
+        avant = self.currentMouseCoord
+        apres = self.toMapCoordinates(pixel)
+        dx = apres.x() - avant.x()
+        dy = apres.y() - avant.y()
+        # La limite est reculée au-delà du cadrage : la croix, au centre de
+        # la vue, doit pouvoir atteindre le bord de l'image.
+        retenuX, retenuY = self.limiterPas(dx, dy, auDelaDuCadrage=True)
+        if (retenuX, retenuY) == (dx, dy):
+            return pixel
+
+        point = self.toCanvasCoordinates(
+            QgsPointXY(avant.x() + retenuX, avant.y() + retenuY)
+        )
+        retenu = QPoint(round(point.x()), round(point.y()))
+        self.ignoringSyntheticMove = True
+        QCursor.setPos(self.canvas.viewport().mapToGlobal(retenu))
+        QTimer.singleShot(0, self.clearSyntheticGuard)
+        return retenu
 
     def traiterPosition(self, pixel):
         """Position du curseur sur le canevas : coordonnée émise et tracé suivi.
