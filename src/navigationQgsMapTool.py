@@ -337,6 +337,19 @@ class navigationMapTool(QgsMapTool):
         )
         QCursor.setPos(self.canvas.viewport().mapToGlobal(bord))
 
+    def relireCoordonneeSouris(self):
+        """Coordonnée sous le curseur relue après un zoom qui ne vient pas de lui.
+
+        Le zoom change le terrain sous un curseur immobile : la coordonnée
+        retenue au dernier mouvement est alors périmée, et un clic posé sans
+        bouger la souris tombait sur l'ancien terrain. La roulette la relit
+        d'elle-même ; le zoom au clavier passe par stereoPhoto et appelle ceci.
+        Comme pour un pas de défilement en bordure, la position est traitée
+        comme un mouvement : coordonnée émise vers la croix, tracé suivi.
+        """
+        if self.lastMousePos is not None:
+            self.traiterPosition(self.lastMousePos)
+
     def ramenerCurseurAuCentre(self):
         """Curseur au centre du canevas, sans mouvement émis.
 

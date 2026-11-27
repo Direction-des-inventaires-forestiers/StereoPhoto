@@ -1023,6 +1023,40 @@ def cas_gardes(chemin_outil, chemin_app):
 
     noter(echecs, "zoom : coordonnée sous le curseur relue", verifier_coord_zoom)
 
+    # Zoom au clavier en curseur libre : même relecture que la roulette, sans
+    # quoi un clic posé sans bouger la souris tombe sur l'ancien terrain.
+    def verifier_coord_zoom_clavier():
+        assert "relireCoordonneeSouris" in outil, (
+            "l'outil n'offre pas de relecture de la coordonnée sous le curseur"
+        )
+        assert "traiterPosition" in appels(outil["relireCoordonneeSouris"]), (
+            "la relecture ne traite pas la position comme un mouvement"
+        )
+        zoom = app["keyboardZoom"]
+        branche = next(
+            (
+                n
+                for n in ast.walk(zoom)
+                if isinstance(n, ast.If)
+                and "relireCoordonneeSouris"
+                in appels(ast.Module(body=n.body, type_ignores=[]))
+            ),
+            None,
+        )
+        assert branche is not None, (
+            "keyboardZoom() ne relit pas la coordonnée sous le curseur"
+        )
+        assert "recentrerCroix" in ast.unparse(branche.test), (
+            "la relecture n'est pas réservée au curseur libre : %s"
+            % ast.unparse(branche.test)
+        )
+
+    noter(
+        echecs,
+        "zoom clavier libre : coordonnée sous le curseur relue",
+        verifier_coord_zoom_clavier,
+    )
+
     return echecs
 
 

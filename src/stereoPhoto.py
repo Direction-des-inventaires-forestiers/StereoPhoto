@@ -3784,3 +3784,8 @@ class stereoPhoto(object):
         )
 
         self.setExtent2Canvas()
+
+        if not recentrerCroix:
+            # Même relecture que la roulette : en curseur libre, la croix suit
+            # la coordonnée sous le curseur, que le zoom vient de changer.
+            self.navigMapTool.relireCoordonneeSouris()
