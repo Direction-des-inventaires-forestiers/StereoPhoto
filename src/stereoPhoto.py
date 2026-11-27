@@ -53,6 +53,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import (
     QEvent,
+    QEventLoop,
     QLineF,
     QPointF,
     QRectF,
@@ -1409,8 +1410,10 @@ class stereoPhoto(object):
         # la file du fil d'interface. Livrées après resetTileGroup(), elles
         # entraient dans les groupes de la paire suivante, sous sa
         # transformation. Vidée ici, la file les dépose dans les anciens
-        # groupes, retirés juste après.
-        QApplication.processEvents()
+        # groupes, retirés juste après. Les événements d'entrée sont exclus :
+        # une frappe de bascule du curseur traitée ici recadrait le canevas
+        # sur des vues en cours de remise à zéro.
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
 
         if hasattr(self, "graphWindowLeft"):
             self.graphWindowLeft.resetTileGroup()
@@ -1418,7 +1421,7 @@ class stereoPhoto(object):
         if hasattr(self, "graphWindowRight"):
             self.graphWindowRight.resetTileGroup()
 
-        QApplication.processEvents()
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
 
         # Fermés hors du fil d'interface, les datasets libèrent tout de même
         # leur mémoire en même temps que lui : lancée ici, la fermeture rendait

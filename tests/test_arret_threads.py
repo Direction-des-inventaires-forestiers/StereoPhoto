@@ -164,6 +164,12 @@ DELAI_DE_REPLI = 5000
 ATTENTE_DE_REPLI = 2
 
 
+class BoucleBouchon:
+    """QEventLoop : seule l'option d'exclusion des événements d'entrée sert."""
+
+    ExcludeUserInputEvents = "sans événements d'entrée"
+
+
 def monter(dossier_source, methodes_voulues=METHODES):
     """Monte les méthodes demandées avec leurs bouchons.
 
@@ -186,7 +192,7 @@ def monter(dossier_source, methodes_voulues=METHODES):
         """QApplication : seul processEvents() est sollicité."""
 
         @staticmethod
-        def processEvents():
+        def processEvents(*options):
             return None
 
     journal = JournalBouchon()
@@ -195,6 +201,7 @@ def monter(dossier_source, methodes_voulues=METHODES):
         "NAVIGATION_ARRET_THREAD_DELAI_MAX_MS": delai,
         "NAVIGATION_JEUX_EN_ATTENTE_MAX": attente,
         "QApplication": ApplicationBouchonQt,
+        "QEventLoop": BoucleBouchon,
         "hasattr": hasattr,
         "fermer_en_arriere_plan": fermeture_bouchon(app),
     }
@@ -353,11 +360,13 @@ def executer(dossier_source):
         # d'interface : livrées après resetTileGroup(), elles entraient dans
         # les groupes de la paire suivante (revue 3B.4, #36).
         ordre = []
+        vidanges = []
 
         class FileBouchon:
             @staticmethod
-            def processEvents():
+            def processEvents(*options):
                 ordre.append("file vidée")
+                vidanges.append(options)
 
         class FenetreBouchon:
             def __init__(self, cote):
@@ -376,6 +385,7 @@ def executer(dossier_source):
             "NAVIGATION_ARRET_THREAD_DELAI_MAX_MS": DELAI_DE_REPLI,
             "NAVIGATION_JEUX_EN_ATTENTE_MAX": ATTENTE_DE_REPLI,
             "QApplication": FileBouchon,
+            "QEventLoop": BoucleBouchon,
             "hasattr": hasattr,
             "fermer_en_arriere_plan": fermer,
         }
@@ -408,6 +418,11 @@ def executer(dossier_source):
         assert "fermeture" not in ordre[:dernier_reset], (
             "une fermeture de datasets précède le retrait des tuiles : %r" % ordre
         )
+        # Une frappe de bascule du curseur traitée pendant la vidange
+        # recadrait le canevas sur des vues en cours de remise à zéro.
+        assert vidanges and all(
+            BoucleBouchon.ExcludeUserInputEvents in v for v in vidanges
+        ), "vidange ouverte aux événements d'entrée : %r" % (vidanges,)
 
     verifier(
         "removeCurrentScene() : file vidée avant les groupes, sans fermeture",
