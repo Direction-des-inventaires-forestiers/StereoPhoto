@@ -55,6 +55,7 @@ from osgeo import gdal
 from math import ceil
 from .config import NAVIGATION_ARRET_THREAD_DELAI_MAX_MS
 from .lectureRaster import ouvrir_raster
+from .filsQt import confier_a_qt
 from .journal import obtenir_journal
 
 _journal = obtenir_journal(__name__)
@@ -292,6 +293,10 @@ class enhanceManager(QObject):
     # Ferme la fenêtre sans conserver les paramètres modifiés
     def cancelEnhance(self, event=None):
         self.removeCurrentScene()
+        # La fenêtre se ferme et sa liste disparaît avec elle : les fils
+        # encore en cours sont confiés à Qt, qui les détruit à leur fin
+        # (NAV-07, #65).
+        confier_a_qt(self.threadsEnArret)
         self.scene.clear()
         self.colorWindow.close()
 

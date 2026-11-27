@@ -124,6 +124,7 @@ from .config import (
     GEOMETRY_POINT_RADIUS_PX,
 )
 from .lectureRaster import fermer_en_arriere_plan
+from .filsQt import confier_a_qt
 from .journal import (
     initialiser_journal,
     fermer_journal,
@@ -679,6 +680,9 @@ class stereoPhoto(object):
         # Threads d'affichage dont l'arrêt a dépassé le délai d'attente :
         # conservés ici le temps qu'ils se terminent, pour que Qt ne détruise
         # pas un QThread en cours d'exécution (voir arreterThreadAffichage).
+        # Une liste restée pleine à la réouverture est confiée à Qt plutôt
+        # qu'abandonnée (NAV-07, #65).
+        confier_a_qt(getattr(self, "threadsEnArret", []))
         self.threadsEnArret = []
 
         # Datasets des photos quittées, fermés à la fin du chargement de la
@@ -760,6 +764,16 @@ class stereoPhoto(object):
             self.removeCurrentScene()
             # Aucune paire ne suivra : rien à attendre pour fermer.
             self.fermerJeuxEnAttente()
+            # Plus personne ne purgera les fils gardés de côté, et l'instance
+            # peut disparaître avec eux (déchargement) : laissés dans la liste,
+            # ils étaient détruits à la sortie de leur run(), et Qt
+            # interrompait QGIS (NAV-07, #65). Le calcul des géométries n'était
+            # ni arrêté ni attendu.
+            calculGeometries = self.__dict__.pop("tPolygon", None)
+            if calculGeometries is not None:
+                calculGeometries.stop()
+            confier_a_qt(self.threadsEnArret + [calculGeometries])
+            self.threadsEnArret = []
             self.deleteOldPolygon()
             # L'attribut est retiré avant l'appel de fermeture : ainsi l'état
             # reste cohérent même si cet appel redonne la main à Qt.
@@ -2065,6 +2079,12 @@ class stereoPhoto(object):
 
     # Ouverture de la fenêtre de rehaussement
     def enhanceClick(self):
+        # Une seule fenêtre de rehaussement : la précédente est fermée, et ses
+        # fils arrêtés, avant d'être remplacée. Remplacée telle quelle, elle
+        # était libérée avec ses fils encore en cours (NAV-07, #65).
+        precedente = self.__dict__.pop("enhanceManager", None)
+        if precedente is not None:
+            precedente.cancelEnhance()
         self.enhanceManager = enhanceManager(
             self.currentLeftTIF,
             self.currentRightTIF,
