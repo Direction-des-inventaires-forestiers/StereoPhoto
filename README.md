@@ -22,7 +22,11 @@ Sans avoir recours au guide d'utilisation voici les éléments importants à con
 
 Deux comportements de navigation, et un troisième état.
 
-**Les photos se déplacent sous le curseur**, qui reste au centre de la vue (Défaut). 
+À l'ouverture, les photos s'ouvrent sur la paire sous le centre du canevas, celle que donnerait le bouton **Trouver la paire avec QGIS**. La dernière position enregistrée sert de repli.
+
+**Les photos se déplacent sous le curseur**, qui reste au centre de la vue (Défaut). Le curseur reste dans le canevas, même sur un geste rapide.
+
+Dans les deux comportements, la navigation est retenue à la limite du bloc de photos : vers un bord sans paire voisine, la croix s'arrête, et un mouvement en diagonale glisse le long du bord. En curseur centré, la croix peut franchir le bord de l'image d'une petite marge (`NAVIGATION_LIMITE_BLOC_AU_DELA` dans `config.py`) pour l'atteindre. Pendant un tracé, aucune paire ne se charge et tout bord d'image est une limite.
 
 **Le curseur se déplace sur les photos**, qui restent fixes. Le bouton **Débarrer le curseur** de la barre d'outils, ou la touche `C`, bascule d'un comportement à l'autre en cours de session.
 
@@ -39,6 +43,8 @@ Dans ce comportement, le curseur n'est jamais ramené au centre, mais il reste d
 - les raccourcis de QGIS répondent de nouveau, l'interception du clavier étant levée le temps de cet état.
 
 `Échap` ramène à la navigation synchronisée. Choisir un outil dans une barre d'outils de QGIS en sort également, comme pour n'importe quel outil de carte.
+
+**Zoom à la roulette du canevas.** `Ctrl` + roulette en navigation synchronisée, la roulette seule hors synchronisation. Un cran change l'échelle par paliers : de 100 sous 1:2 000, de 200 jusqu'à 1:3 000, de 500 jusqu'à 1:5 000, puis d'un facteur 1,1 au-delà. Les paliers et le facteur se règlent dans `config.py` (`NAVIGATION_ZOOM_PALIERS`, `NAVIGATION_ZOOM_FACTEUR_AU_DELA`). Un geste horizontal de la roulette est ignoré.
 
 # Édition des couches vectorielles
 
