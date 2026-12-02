@@ -22,18 +22,29 @@ Sans avoir recours au guide d'utilisation voici les éléments importants à con
 
 Deux comportements de navigation, et un troisième état.
 
-**Les photos se déplacent sous le curseur**, qui reste au centre de la vue (Défaut). 
+À l'ouverture, les photos s'ouvrent sur la paire sous le centre du canevas, celle que donnerait le bouton **Trouver la paire avec QGIS**. La dernière position enregistrée sert de repli.
+
+**Les photos se déplacent sous le curseur**, qui reste au centre de la vue (Défaut). Le curseur reste dans le canevas, même sur un geste rapide.
+
+Dans les deux comportements, la navigation est retenue à la limite du bloc de photos : vers un bord sans paire voisine, la croix s'arrête, et un mouvement en diagonale glisse le long du bord. En curseur centré, la croix peut franchir le bord de l'image d'une petite marge (`NAVIGATION_LIMITE_BLOC_AU_DELA` dans `config.py`) pour l'atteindre. Pendant un tracé, aucune paire ne se charge et tout bord d'image est une limite.
 
 **Le curseur se déplace sur les photos**, qui restent fixes. Le bouton **Débarrer le curseur** de la barre d'outils, ou la touche `C`, bascule d'un comportement à l'autre en cours de session.
+
+Dans ce comportement, le curseur n'est jamais ramené au centre, mais il reste dans le canevas : il ne glisse ni vers les vues photo ni hors de QGIS. Une bande en bordure du canevas fait défiler la carte et les deux vues tant que le curseur s'y trouve, d'autant plus vite qu'il est près du bord, et la croix reste sous le curseur. Quand la croix atteint la bordure de 2 % des images, la paire suivante se charge. Au passage dans ce comportement, le curseur est amené au centre du canevas, sous la croix. Pour atteindre un outil ou un panneau de QGIS, `Échap` passe hors synchronisation et libère le curseur ; un dialogue qui s'ouvre ou une autre application qui prend la main le libèrent aussi.
 
 **Hors synchronisation.** `Échap` quitte les photos pour QGIS. Les deux vues restent affichées et suivent le canevas, mais ne le commandent plus :
 
 - la roulette zoome, au lieu de régler la parallaxe ;
 - le bouton du milieu déplace la carte, comme la navigation principale de QGIS ;
-- le modèle photo change de lui-même quand la vue atteint la limite du modèle affiché, le voisin étant choisi selon l'orientation de la caméra ;
+- les deux vues suivent le canevas quel que soit le geste qui l'a déplacé, les outils et les raccourcis de QGIS compris : c'est le changement d'emprise du canevas qui les entraîne, et non le geste ;
+- le modèle photo change de lui-même quand la vue atteint la limite du modèle affiché. Le voisin est choisi selon l'orientation de la caméra tant que la vue reste sur un modèle adjacent ; après un saut de plusieurs modèles, c'est la paire sous le centre de la vue qui se charge, celle que donnerait le bouton **Trouver la paire avec QGIS**. Au-delà du bloc de photos, rien ne se charge et la navigation continue ;
+- le modèle ne change qu'une fois le canevas immobile : un déplacement continu qui traverse plusieurs paires n'en charge qu'une, celle du point d'arrêt ;
+- le canevas n'est pas repoussé par les vues : hors synchronisation, il commande et les vues suivent ;
 - les raccourcis de QGIS répondent de nouveau, l'interception du clavier étant levée le temps de cet état.
 
 `Échap` ramène à la navigation synchronisée. Choisir un outil dans une barre d'outils de QGIS en sort également, comme pour n'importe quel outil de carte.
+
+**Zoom à la roulette du canevas.** `Ctrl` + roulette en navigation synchronisée, la roulette seule hors synchronisation. Un cran change l'échelle par paliers : de 100 sous 1:2 000, de 200 jusqu'à 1:3 000, de 500 jusqu'à 1:5 000, puis d'un facteur 1,1 au-delà. Les paliers et le facteur se règlent dans `config.py` (`NAVIGATION_ZOOM_PALIERS`, `NAVIGATION_ZOOM_FACTEUR_AU_DELA`). Un geste horizontal de la roulette est ignoré.
 
 # Édition des couches vectorielles
 
@@ -44,7 +55,7 @@ Quatre outils, dans la barre d'outils de l'extension. L'outil **Ajouter** est ac
 | **Sélectionner** | Le clic gauche désigne l'entité sous le curseur, le clic droit vide la sélection. `Ctrl` ou `Maj` ajoute à la sélection au lieu de la remplacer | points, lignes, polygones |
 | **Ajouter** | Un clic pose un point ou démarre le traçade d'une ligne, ou d'un polygone. le clic droit clôt le traçage | points, lignes, polygones |
 | **Combiner** | Les clics gauches désignent les entités, le clic droit les réunit en une seule, qui garde les attributs de la première | points, lignes, polygones |
-| **Découper** | La ligne de coupe se trace sommet par sommet, et le clic droit l'applique aux entités traversées de part en part | polygones |
+| **Découper** | Sélectionner d'abord l'entité à couper. La ligne de coupe se trace sommet par sommet, et le clic droit l'applique aux seules entités sélectionnées qu'elle traverse de part en part. Sans sélection, rien n'est coupé et un message invite à sélectionner l'entité | polygones |
 
 Toujours sur le fonctionnement, l'entité désignée est mise en évidence dans les deux vues photo autant que dans le canevas. La sélection de QGIS et celle de l'extension sont la même et une entité sélectionnée dans la table d'attributs s'allume donc aussi dans les photos.
 

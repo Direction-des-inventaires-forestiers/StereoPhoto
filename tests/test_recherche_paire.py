@@ -35,8 +35,22 @@ FONCTIONS_TESTEES = ("numeroPhoto", "findPairWithCoord")
 # Valeur de config.PAR_PAIR_PROXIMITY_BUFFER_M au moment du test.
 BUFFER_M = 500
 
-# Seuil appliqué par stereoPhoto.findPairWithPosition() au résultat.
-SEUIL_APPELANT_M = 7500
+
+def lire_constante(chemin, nom):
+    """Valeur d'une constante de module, prise au fichier et non recopiée."""
+    for noeud in ast.parse(io.open(chemin, encoding="utf-8").read()).body:
+        if isinstance(noeud, ast.Assign) and isinstance(noeud.value, ast.Constant):
+            for cible in noeud.targets:
+                if isinstance(cible, ast.Name) and cible.id == nom:
+                    return noeud.value.value
+    raise AssertionError("constante %s introuvable dans %s" % (nom, chemin))
+
+
+# Seuil appliqué au résultat par l'appelant, lu de config.py et non recopié :
+# il décide aussi du saut de modèle hors synchronisation depuis #63.
+SEUIL_APPELANT_M = lire_constante(
+    os.path.join(RACINE, "src", "config.py"), "RECHERCHE_PAIRE_DISTANCE_MAX_M"
+)
 
 
 class JournalBouchon:

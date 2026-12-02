@@ -23,6 +23,13 @@ PAR_DIRECTION_BUFFER_M = 500
 # Chevauchement minimal (ratio de la plus petite emprise) pour retenir un voisin haut/bas
 PAR_MIN_OVERLAP_RATIO = 0.05
 
+# Distance maximale (mètres) entre le centre de la vue et le centre de la photo
+# la plus proche pour que cette photo soit retenue. Le même nombre borne
+# l'emprise du canevas quand la recherche vient du bouton « Trouver la paire
+# avec QGIS » : au-delà, la vue couvre plus de terrain qu'une paire et son
+# centre ne désigne plus rien de précis.
+RECHERCHE_PAIRE_DISTANCE_MAX_M = 7500
+
 # Navigation (navigationQgsMapTool.py, stereoPhoto.py)
 
 # Comportement de navigation à l'ouverture d'une session :
@@ -56,6 +63,32 @@ NAVIGATION_ZONE_SURE_COTE_MIN_PX = 60
 # tient encore après ce délai demande une action de l'utilisateur.
 NAVIGATION_ZONE_SURE_ALERTE_DELAI_MS = 1500
 
+# Défilement en bordure, en mode curseur libre (D-31) : la bande de marge qui
+# entoure la zone sûre fait défiler le canevas et les deux vues tant que le
+# curseur s'y trouve. Le curseur, confiné au canevas, y bute sans être ramené
+# au centre. La vitesse (pixels de canevas par seconde) croît avec la
+# profondeur dans la bande, nulle à la frontière de la zone sûre, maximale au
+# bord du canevas. Une minuterie porte le défilement quand la souris est
+# immobile dans la bande : sans elle, rien ne bougerait faute d'événement de
+# mouvement. Valeurs à confirmer à la DIF aux tests manuels.
+NAVIGATION_DEFILEMENT_VITESSE_MAX_PX_S = 800
+NAVIGATION_DEFILEMENT_INTERVALLE_MS = 30
+
+# Limite du bloc de photos en curseur centré (D-34), en fraction du cadrage du
+# modèle, au-delà de son bord. En curseur centré, la croix est au centre de la
+# vue : retenue au cadrage même, elle n'atteignait jamais le bord de l'image.
+# Elle peut donc le franchir de cette marge vers un bord sans voisin, comme le
+# curseur libre atteint le bord de sa vue. Valeur à confirmer aux essais.
+NAVIGATION_LIMITE_BLOC_AU_DELA = 0.05
+
+# Délai (millisecondes) d'immobilité du canevas avant que le suivi hors
+# synchronisation décide s'il faut changer de modèle. Le recadrage des vues,
+# lui, reste immédiat à chaque mouvement. Un déplacement continu traverse
+# plusieurs paires : décider à chaque pas enchaînerait autant de chargements,
+# chacun arrêtant puis relançant les deux threads d'affichage. La décision est
+# donc prise une fois, à l'arrêt, sur la position atteinte.
+NAVIGATION_SUIVI_DELAI_MODELE_MS = 250
+
 # Délai maximal (millisecondes) d'attente de l'arrêt d'un thread d'affichage,
 # au changement de modèle ou à la fermeture. L'attente est bornée pour que
 # l'interface ne puisse pas rester figée sur un thread qui ne se termine pas.
@@ -63,6 +96,15 @@ NAVIGATION_ZONE_SURE_ALERTE_DELAI_MS = 1500
 # relâché : c'est le relâchement d'un QThread en cours d'exécution qui fait
 # interrompre le processus par Qt, et non l'attente.
 NAVIGATION_ARRET_THREAD_DELAI_MAX_MS = 5000
+
+# Nombre maximal (datasets) de photos quittées en attente de fermeture. Leur
+# fermeture attend la fin du chargement de la paire suivante : lancée pendant,
+# elle libère de la mémoire en même temps que le fil d'interface, et le
+# changement de paire passait de 0,3 s à 1,8 s (mesuré en session). Sur une
+# suite de changements plus rapide que les chargements, les plus anciennes
+# sont fermées sans attendre au-delà de ce nombre, pour borner la mémoire
+# retenue.
+NAVIGATION_JEUX_EN_ATTENTE_MAX = 2
 
 # Diagnostic du piège à souris : intervalle (secondes) entre deux traces du
 # nombre de recentrages, et taux (recentrages par seconde) au-delà duquel la
@@ -77,6 +119,19 @@ NAVIGATION_TRACE_RECENTRAGE_SEUIL_PAR_S = 10.0
 # liste : huit touches pour huit niveaux, sans quoi des niveaux resteraient
 # inatteignables.
 NAVIGATION_ZOOM_NIVEAUX = (128, 64, 32, 16, 8, 4, 2, 1)
+
+# Paliers du zoom à la roulette du canevas (CTRL + roulette en navigation
+# synchronisée, roulette seule hors synchronisation), exigence EF-01. Chaque
+# palier est (échelle limite, incrément par cran) : sous 1:2 000, un cran
+# change l'échelle de 100 ; de 2 000 à 3 000, de 200 ; de 3 000 à 5 000, de
+# 500. Valeurs du tableau de la demande client n° 1. Chaque limite est un
+# multiple des incréments qui l'encadrent, sans quoi un cran la sauterait.
+NAVIGATION_ZOOM_PALIERS = ((2000, 100), (3000, 200), (5000, 500))
+
+# Au-delà du dernier palier, la progression est logarithmique : chaque cran
+# multiplie ou divise l'échelle par ce facteur. 1,1 prolonge le dernier palier
+# sans rupture, 500 sur 5 000 valant 10 %.
+NAVIGATION_ZOOM_FACTEUR_AU_DELA = 1.1
 
 # Écart maximal (mètres) toléré entre l'altitude du curseur et le MNT sous la
 # paire, au chargement d'un modèle. Au-delà, l'altitude du curseur est ramenée

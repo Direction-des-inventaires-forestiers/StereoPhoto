@@ -43,9 +43,12 @@ SOURCE_DEFAUT = os.path.join(RACINE, "src")
 # à chaque chargement de paire : aucune ne doit mesurer l'altitude.
 METHODES_DE_NAVIGATION = (
     "mouseMoveEvent",
+    "deplacerVuesEnBordure",
     "wheelActionEvent",
     "setStartingView",
+    "suivreCanevasHorsSync",
     "recadrerVuesSurCanevas",
+    "deciderModeleApresSuivi",
     "keyboardZoom",
 )
 

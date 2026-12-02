@@ -149,6 +149,11 @@ class graphicsWindow(QtWidgets.QMainWindow):
         else:
             return "full"
 
+    def groupeVisible(self, scale):
+        """Groupe de tuiles affiché à cette échelle, au sens du groupId de
+        addPixmap() : 0 pleine résolution, 1 aperçu, 2 secours seul."""
+        return {"full": 0, "overview": 1}.get(self.findScaleAction(scale), 2)
+
     def custom_centerOn(
         self, target_scene_pos, scale, forceGroupCall=False, recentrerCroix=True
     ):

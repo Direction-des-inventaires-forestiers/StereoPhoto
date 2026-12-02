@@ -37,6 +37,7 @@ QGIS offre les deux, dans l'état atteint après la touche Échap.
 
 from qgis.core import (
     Qgis,
+    QgsGeometry,
     QgsLineString,
     QgsVectorDataProvider,
     QgsVectorLayerEditUtils,
@@ -334,19 +335,57 @@ def decouper(couche, sommets):
     accepte une liste de `QgsPoint` n'est pas atteignable depuis Python, PyQt
     résolvant toute liste vers la variante `QgsPointXY`.
 
-    Le comportement, lui, ne change pas : la coupe s'applique à toutes les
-    entités traversées, et la sélection est vidée au préalable, comme avant.
+    La coupe ne s'applique qu'aux entités sélectionnées (D-30, #66).
+    `splitFeatures()` limite d'elle-même la coupe à la sélection quand il y en
+    a une ; le code d'origine vidait la sélection juste avant l'appel, ce qui
+    faisait couper toutes les entités traversées, voisins compris. Sans
+    sélection, StereoPhoto refuse le découpage, là où l'outil de QGIS coupe
+    tout ce que la ligne traverse : en peuplements contigus, la ligne déborde
+    souvent sur un polygone voisin.
+
+    Les deux refus, sans sélection et sans entité sélectionnée traversée, sont
+    rendus avant l'ouverture de l'édition : la couche n'entre pas en édition et
+    la pile d'annulation n'est pas touchée. La sélection est conservée après
+    la coupe, pour que la surbrillance des vues photo reste juste.
+
+    Une coupe qui échoue après l'ouverture de l'édition (ligne qui touche la
+    limite de l'entité ou s'arrête à l'intérieur, que la vérification préalable
+    laisse passer) referme l'édition que la coupe a ouverte : sa commande est
+    défaite, le tampon est vide, et la couche revient à l'état où
+    l'utilisateur l'avait laissée. Une édition déjà ouverte par lui reste
+    ouverte, avec ses modifications.
     """
     if len(sommets) < 2:
         avertir_utilisateur("Une ligne de coupe demande au moins deux sommets.")
         return False
 
+    if couche.selectedFeatureCount() == 0:
+        avertir_utilisateur(
+            "Aucune entité sélectionnée : sélectionner l'entité à découper "
+            "avant de tracer la ligne de coupe."
+        )
+        return False
+
+    ligne = QgsGeometry(QgsLineString(sommets))
+    if not any(
+        entite.geometry().intersects(ligne) for entite in couche.getSelectedFeatures()
+    ):
+        avertir_utilisateur(
+            "La ligne de coupe ne traverse aucune entité sélectionnée : rien "
+            "n'a été découpé."
+        )
+        return False
+
+    editionOuverteIci = not couche.isEditable()
     if not ouvrirEdition(couche):
         return False
 
+    def refermerEditionOuverteIci():
+        if editionOuverteIci and couche.isEditable():
+            couche.rollBack()
+
     commandeOuverte = False
     try:
-        couche.removeSelection()
         couche.beginEditCommand("StereoPhoto : découpage")
         commandeOuverte = True
         utils = QgsVectorLayerEditUtils(couche)
@@ -360,11 +399,18 @@ def decouper(couche, sommets):
             commandeOuverte = False
             # Le code d'origine ne laissait aucune trace de cet échec : ni
             # enregistrement, ni retour en arrière, ni message.
-            avertir_utilisateur(
-                "Le découpage n'a rien coupé (code %s). Vérifier que la ligne "
-                "traverse bien une entité de part en part." % resultat
-            )
+            if resultat == Qgis.GeometryOperationResult.NothingHappened:
+                avertir_utilisateur(
+                    "Le découpage n'a rien coupé : la ligne doit traverser "
+                    "l'entité sélectionnée de part en part."
+                )
+            else:
+                avertir_utilisateur(
+                    "Le découpage a échoué (code %s). Voir le journal de "
+                    "l'extension." % resultat
+                )
             _journal.warning("splitFeatures() a rendu %s", resultat)
+            refermerEditionOuverteIci()
             return False
 
         couche.endEditCommand()
@@ -374,6 +420,7 @@ def decouper(couche, sommets):
             couche.destroyEditCommand()
         _journal.exception("Échec du découpage sur la couche %s", couche.name())
         avertir_utilisateur("Le découpage a échoué. Voir le journal de l'extension.")
+        refermerEditionOuverteIci()
         return False
 
     couche.triggerRepaint()
