@@ -3536,6 +3536,10 @@ class stereoPhoto(object):
         toujours une limite, s'avalaient l'un l'autre. La combinaison est
         maintenant un geste explicite, par l'outil Combiner.
 
+        Demande QST-2026-004, décision D-36 : la nouvelle entité a priorité.
+        La partie qu'elle recouvre est retirée des entités existantes, sans
+        fusion ; un simple contact de limite ne modifie rien. L'ajout et les
+        rognages forment un seul geste, qu'une frappe d'annulation défait.
         """
         sommets = list(self.list3DPoint)
         self.annulerTraceEnCours()
@@ -3550,7 +3554,7 @@ class stereoPhoto(object):
 
         anneau = QgsLineString(sommets + [sommets[0]])
         geometrie = QgsGeometry(QgsPolygon(anneau))
-        if editionVecteur.ajouterEntite(self.vectorLayer, geometrie) is not None:
+        if editionVecteur.ajouterAvecRognage(self.vectorLayer, geometrie) is not None:
             self.rafraichirGeometries()
 
     def cloreDecoupe(self, _mousePos, _modificateurs):

@@ -53,7 +53,7 @@ Quatre outils, dans la barre d'outils de l'extension. L'outil **Ajouter** est ac
 | Outil | Geste | Couches |
 |---|---|---|
 | **Sélectionner** | Le clic gauche désigne l'entité sous le curseur, le clic droit vide la sélection. `Ctrl` ou `Maj` ajoute à la sélection au lieu de la remplacer | points, lignes, polygones |
-| **Ajouter** | Un clic pose un point ou démarre le traçade d'une ligne, ou d'un polygone. le clic droit clôt le traçage | points, lignes, polygones |
+| **Ajouter** | Un clic pose un point ou démarre le tracé d'une ligne ou d'un polygone. Le clic droit clôt le tracé. Un polygone ajouté a priorité : la partie qu'il recouvre est retirée des polygones existants de la couche | points, lignes, polygones |
 | **Combiner** | Les clics gauches désignent les entités, le clic droit les réunit en une seule, qui garde les attributs de la première | points, lignes, polygones |
 | **Découper** | Sélectionner d'abord l'entité à couper. La ligne de coupe se trace sommet par sommet, et le clic droit l'applique aux seules entités sélectionnées qu'elle traverse de part en part. Sans sélection, rien n'est coupé et un message invite à sélectionner l'entité | polygones |
 
@@ -62,11 +62,11 @@ Toujours sur le fonctionnement, l'entité désignée est mise en évidence dans 
 Ce qu'il faut savoir de l'écriture :
 
 - la session d'édition de la couche s'ouvre au premier geste et reste ouverte. Rien n'est écrit dans le fichier avant un enregistrement explicite, par `Ctrl+S` ou par le bouton **Enregistrer** ;
-- `Ctrl+Z`, ou le bouton **Annuler**, défait un geste complet. Note : une fusion revient d'un coup, avec l'entité qu'elle avait absorbée ;
+- `Ctrl+Z`, ou le bouton **Annuler**, défait un geste complet. Note : une fusion revient d'un coup, avec l'entité qu'elle avait absorbée, et un ajout de polygone revient d'un coup avec les rognages qu'il a faits ;
 - pendant un tracé avec **Ajouter** ou **Découper**, `Ctrl+Z`, ou le bouton **Annuler**, retire le dernier sommet posé et le tracé reprend au sommet précédent. Le retrait du seul sommet restant abandonne le tracé ;
 - à la fermeture de la session, ou au changement de couche, l'extension propose d'enregistrer ce qui reste en attente. Décliner la sauvegarde ne perd rien, car le tampon appartient à la couche et QGIS le conserve jusqu'à son enregistrement ;
 - sur une couche qui porte une altitude (Z), la cote écrite est celle du curseur, celle qu'affiche la croix. Quand elle est indéterminée, l'écriture est refusée avec un message : régler la parallaxe à la roulette, ou activer le suivi du modèle numérique de terrain par la touche `M` ;
-- un tracé sous **Ajouter** produit toujours une entité neuve, même s'il touche ou recoupe ses voisines.
+- un tracé sous **Ajouter** produit toujours une entité neuve, sans fusion avec ses voisines. Pour un polygone, la surface qu'il recouvre est retirée des polygones existants : une voisine entièrement recouverte est supprimée, et une voisine coupée en plusieurs morceaux devient une entité multipartie si la couche l'accepte, sinon une entité par morceau, chacune avec une copie des attributs. Un simple contact de limite ne modifie rien. Un tracé qui se recoupe lui-même est ajouté sans rognage, avec un message.
 
 Le choix de l'outil se fait dans la barre d'outils, ou par les touches `1` à `4`, selon les paramètres de l'extension.
 

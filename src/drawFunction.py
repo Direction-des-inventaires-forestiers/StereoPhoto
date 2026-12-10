@@ -144,25 +144,29 @@ class calculatePolygon(QThread):
                                 and featureGeo.type() == QgsWkbTypes.PolygonGeometry
                             ):
                                 for part in dataToUse:
-                                    polygonL = QPolygonF()
-                                    polygonR = QPolygonF()
-                                    # Avoir si il est nécessaire d'ajouter les anneaux internes
-                                    # Normalement l'anneau interne existe comme anneaux externe d'un autre polygon
-                                    # for i in range(constGeo.numInteriorRings()):
-                                    #   inner = constGeo.interiorRing(i)
+                                    # Les anneaux intérieurs sont tracés comme
+                                    # l'extérieur, chacun en contour : depuis
+                                    # le rognage à l'ajout (QST-2026-004), une
+                                    # entité incluse dans une autre la troue,
+                                    # et le trou doit se voir dans les vues.
+                                    anneaux = [part.exteriorRing()] + [
+                                        part.interiorRing(i)
+                                        for i in range(part.numInteriorRings())
+                                    ]
+                                    for anneau in anneaux:
+                                        polygonL = QPolygonF()
+                                        polygonR = QPolygonF()
+                                        for data in anneau.points():
+                                            pixL, pixR = self.pointToPix(
+                                                data, featureGeo.wkbType()
+                                            )
 
-                                    exteriorRing = part.exteriorRing()
-                                    for data in exteriorRing.points():
-                                        pixL, pixR = self.pointToPix(
-                                            data, featureGeo.wkbType()
-                                        )
+                                            polygonL.append(QPointF(pixL[0], pixL[1]))
+                                            polygonR.append(QPointF(pixR[0], pixR[1]))
 
-                                        polygonL.append(QPointF(pixL[0], pixL[1]))
-                                        polygonR.append(QPointF(pixR[0], pixR[1]))
-
-                                    self.dictPolyL[name][0].append(polygonL)
-                                    self.dictPolyR[name][0].append(polygonR)
-                                    self.dictPolyL[name][3].append(item.id())
+                                        self.dictPolyL[name][0].append(polygonL)
+                                        self.dictPolyR[name][0].append(polygonR)
+                                        self.dictPolyL[name][3].append(item.id())
                             elif (
                                 not featureGeo.isNull()
                                 and featureGeo.type() == QgsWkbTypes.LineGeometry
