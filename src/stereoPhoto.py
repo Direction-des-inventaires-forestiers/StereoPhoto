@@ -3454,6 +3454,63 @@ class stereoPhoto(object):
         else:
             self.list3DPoint.append(QgsPoint(mousePos[0], mousePos[1], altitude))
 
+        # Le bouton Annuler retire maintenant un sommet pendant un tracé : il
+        # s'active dès le premier, même si la pile de la couche est vide.
+        self.majEtatActionsEdition()
+
+    def retirerDernierSommet(self):
+        """Retire le dernier sommet posé ; le tracé reprend au précédent.
+
+        Demande QST-2026-003 : un sommet mal posé obligeait à abandonner
+        un tracé de plusieurs dizaines de points. Le dernier trait figé des
+        deux vues, qui menait au sommet retiré, part avec lui ; son origine
+        est la position du sommet précédent, dans le repère de l'image, ce
+        qui évite de la reprojeter. Un trait absent signifie deux clics sans
+        mouvement entre eux, donc deux sommets au même point : l'origine du
+        trait courant ne change pas.
+
+        Le dernier sommet retiré abandonne le tracé, plutôt que de laisser
+        un tracé ouvert sans sommet.
+        """
+        if len(self.list3DPoint) <= 1:
+            self.annulerTraceEnCours()
+            self.journal.info("Dernier sommet retiré : le tracé est abandonné")
+            return
+
+        self.list3DPoint.pop()
+
+        for fenetre, nomListe, nomDepart in (
+            (
+                getattr(self, "graphWindowLeft", None),
+                "listLeftLineObj",
+                "startDrawPointLeft",
+            ),
+            (
+                getattr(self, "graphWindowRight", None),
+                "listRightLineObj",
+                "startDrawPointRight",
+            ),
+        ):
+            traits = getattr(self, nomListe, [])
+            trait = traits.pop() if traits else None
+            if trait is None:
+                continue
+            setattr(self, nomDepart, trait.line().p1())
+            if fenetre is not None:
+                fenetre.drawingLineGroup.removeFromGroup(trait)
+                fenetre.scene.removeItem(trait)
+
+        if hasattr(self, "graphWindowLeft"):
+            self.editCurrentWorkingLine()
+
+        if hasattr(self, "navigMapTool") and self.navigMapTool.activateDrawing:
+            self.navigMapTool.reconstruireTrace(self.list3DPoint)
+
+        self.journal.info(
+            "Sommet retiré : %d sommet(s) restant(s)", len(self.list3DPoint)
+        )
+        self.majEtatActionsEdition()
+
     def cloreLigne(self, _mousePos, _modificateurs):
         """Clic droit : la ligne tracée est ajoutée telle quelle, sans anneau."""
         sommets = list(self.list3DPoint)
@@ -3478,6 +3535,7 @@ class stereoPhoto(object):
         suffisait à déclencher : des peuplements adjacents, qui partagent
         toujours une limite, s'avalaient l'un l'autre. La combinaison est
         maintenant un geste explicite, par l'outil Combiner.
+
         """
         sommets = list(self.list3DPoint)
         self.annulerTraceEnCours()
@@ -3541,6 +3599,10 @@ class stereoPhoto(object):
         # laisser en place afficherait un geste qui n'existe plus.
         if hasattr(self, "navigMapTool"):
             self.navigMapTool.reinitialiserTrace()
+
+        # Sans tracé, le bouton Annuler revient à la seule pile de la couche.
+        if hasattr(self, "actionAnnulerEdition"):
+            self.majEtatActionsEdition()
 
     def rafraichirGeometries(self):
         """Relance le calcul des géométries affichées, si les vues sont là.
@@ -3670,13 +3732,17 @@ class stereoPhoto(object):
             self.journal.debug("Pile d'annulation de couche déjà rompue")
 
     def majEtatActionsEdition(self, *_args):
-        """Active ou grise les boutons Enregistrer et Annuler."""
+        """Active ou grise les boutons Enregistrer et Annuler.
+
+        Pendant un tracé, Annuler retire le dernier sommet posé : le bouton
+        est actif même si la pile de la couche est vide.
+        """
         couche = self.vectorLayer
         enAttente, _nombre = editionVecteur.modificationsEnAttente(couche)
         self.actionEnregistrerEdition.setEnabled(bool(enAttente))
 
-        peutAnnuler = False
-        if couche is not None and couche.isEditable():
+        peutAnnuler = bool(getattr(self, "traceEnCours", False))
+        if not peutAnnuler and couche is not None and couche.isEditable():
             try:
                 peutAnnuler = couche.undoStack().canUndo()
             except RuntimeError:
@@ -3725,7 +3791,17 @@ class stereoPhoto(object):
         self.majEtatActionsEdition()
 
     def annulerEdition(self):
-        """Défait le dernier geste d'édition sur la couche éditable."""
+        """Défait le dernier geste : un sommet du tracé en cours, sinon une écriture.
+
+        Une seule touche, deux portées départagées par l'état (QST-2026-003).
+        Pendant un tracé, les sommets ne sont pas encore dans la pile de la
+        couche : c'est le dernier posé qui est retiré. Hors tracé, le
+        comportement est celui de D-20, le dernier geste écrit au tampon.
+        """
+        if self.traceEnCours:
+            self.retirerDernierSommet()
+            return
+
         if self.vectorLayer is None:
             return
 

@@ -63,6 +63,7 @@ Ce qu'il faut savoir de l'écriture :
 
 - la session d'édition de la couche s'ouvre au premier geste et reste ouverte. Rien n'est écrit dans le fichier avant un enregistrement explicite, par `Ctrl+S` ou par le bouton **Enregistrer** ;
 - `Ctrl+Z`, ou le bouton **Annuler**, défait un geste complet. Note : une fusion revient d'un coup, avec l'entité qu'elle avait absorbée ;
+- pendant un tracé avec **Ajouter** ou **Découper**, `Ctrl+Z`, ou le bouton **Annuler**, retire le dernier sommet posé et le tracé reprend au sommet précédent. Le retrait du seul sommet restant abandonne le tracé ;
 - à la fermeture de la session, ou au changement de couche, l'extension propose d'enregistrer ce qui reste en attente. Décliner la sauvegarde ne perd rien, car le tampon appartient à la couche et QGIS le conserve jusqu'à son enregistrement ;
 - sur une couche qui porte une altitude (Z), la cote écrite est celle du curseur, celle qu'affiche la croix. Quand elle est indéterminée, l'écriture est refusée avec un message : régler la parallaxe à la roulette, ou activer le suivi du modèle numérique de terrain par la touche `M` ;
 - un tracé sous **Ajouter** produit toujours une entité neuve, même s'il touche ou recoupe ses voisines.
@@ -83,7 +84,7 @@ Pendant la navigation stéréo, l'extension intercepte tout le clavier : les rac
 | `4` | Outil Découper |
 | `M` | Suivre le modèle numérique de terrain |
 | `C` | Débarrer le curseur |
-| `Ctrl+Z` | Annuler le dernier geste d'édition |
+| `Ctrl+Z` | Annuler le dernier geste d'édition, ou retirer le dernier sommet d'un tracé en cours |
 | `Ctrl+S` | Enregistrer les modifications de la couche |
 
 Chaque bouton de la barre d'outils annonce sa touche dans son infobulle, et celle du bouton **Naviguer** rappelle les raccourcis de la navigation. Les infobulles suivent le tableau : si une touche est changée, elles l'annoncent.

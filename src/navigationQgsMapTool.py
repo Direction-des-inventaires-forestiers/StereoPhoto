@@ -509,6 +509,29 @@ class navigationMapTool(QgsMapTool):
         self.drawing = False
         self.rubberBand.reset(QgsWkbTypes.GeometryType.LineGeometry)
 
+    def reconstruireTrace(self, sommets):
+        """Redessine la bande élastique à partir des sommets du tracé.
+
+        Appelée quand un sommet est retiré (QST-2026-003). La bande est
+        reconstruite plutôt que raccourcie : elle reçoit un point à chaque
+        clic gauche, même quand stereoPhoto refuse le sommet faute
+        d'altitude, et peut donc déjà compter plus de points que le tracé.
+        Le dernier point suit la souris, comme dans `traiterPosition()`.
+        """
+        self.rubberBand.reset(QgsWkbTypes.GeometryType.LineGeometry)
+        if not sommets:
+            self.drawing = False
+            return
+
+        for sommet in sommets:
+            self.rubberBand.addPoint(QgsPointXY(sommet.x(), sommet.y()), False)
+
+        souris = self.currentMouseCoord
+        if souris is None:
+            souris = QgsPointXY(sommets[-1].x(), sommets[-1].y())
+        self.rubberBand.addPoint(souris, True)
+        self.drawing = True
+
     def recenterMouse(self):
         if self.curseurLibre:
             # Pas de recentrage en curseur libre : le curseur est confiné au
