@@ -3333,6 +3333,16 @@ class stereoPhoto(object):
             mousePos[1] + tolerance,
         )
         pointClic = QgsGeometry.fromPointXY(QgsPointXY(mousePos[0], mousePos[1]))
+        # Le clic est dans le SCR du projet, les entités dans celui de la
+        # couche (EDI-02) : sans effet tant que les deux concordent.
+        transformation = editionVecteur.transformationVersCouche(self.vectorLayer)
+        if transformation is not None:
+            try:
+                rectangle = transformation.transformBoundingBox(rectangle)
+                pointClic.transform(transformation)
+            except Exception:
+                self.journal.exception("Clic de sélection non converti")
+                return
         typeGeo = self.typeGeometrieCouche()
 
         candidats = []

@@ -156,6 +156,10 @@ def preparer(source, couche, resultat):
         "ouvrirEdition": ouvrirEdition,
         "avertir_utilisateur": avertir_utilisateur,
         "_journal": JournalBouchon(),
+        # SCR du projet et de la couche concordants : la conversion (EDI-02)
+        # est éprouvée à part, par tests/test_scr_couche.py.
+        "sommetsVersScrCouche": lambda _c, sommets: list(sommets),
+        "MOTIF_CONVERSION_SCR": "conversion impossible",
     }
     decouper, _ = extraire_fonction(
         os.path.join(source, "editionVecteur.py"), "decouper", espace

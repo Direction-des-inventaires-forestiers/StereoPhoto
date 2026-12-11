@@ -38,9 +38,13 @@ code inatteignable. QGIS l'offre, dans l'état atteint après la touche Échap.
 
 from qgis.core import (
     Qgis,
+    QgsCoordinateTransform,
     QgsFeatureRequest,
     QgsGeometry,
     QgsLineString,
+    QgsPoint,
+    QgsPointXY,
+    QgsProject,
     QgsVectorDataProvider,
     QgsVectorLayerEditUtils,
     QgsVectorLayerUtils,
@@ -162,6 +166,76 @@ def conformerGeometrie(couche, geometrie):
     return geometrie, ""
 
 
+def transformationVersCouche(couche):
+    """Transformation du SCR du projet vers celui de la couche, ou None.
+
+    Les sommets tracés viennent du canevas, donc du SCR du projet. Rien ne
+    les convertissait vers le SCR de la couche éditée (EDI-02) : sans effet
+    tant que les deux concordent, ce que l'extension pose au choix de la
+    couche, mais l'ajout écrivait au mauvais endroit si le SCR du projet
+    était changé ensuite. None quand les deux concordent, ou si l'un n'est
+    pas valide : il n'y a alors rien à convertir.
+    """
+    projet = QgsProject.instance()
+    source = projet.crs()
+    cible = couche.crs()
+    if not source.isValid() or not cible.isValid() or source == cible:
+        return None
+    return QgsCoordinateTransform(source, cible, projet)
+
+
+def versScrCouche(couche, geometrie):
+    """Copie de la géométrie dans le SCR de la couche, ou None si impossible.
+
+    La cote n'est pas touchée : la transformation est plane, et l'altitude
+    portée par le tracé reste celle du MNT et de la croix.
+    """
+    transformation = transformationVersCouche(couche)
+    if transformation is None:
+        return geometrie
+    copie = QgsGeometry(geometrie)
+    try:
+        resultat = copie.transform(transformation)
+    except Exception:
+        _journal.exception(
+            "Conversion vers le SCR de la couche %s impossible", couche.name()
+        )
+        return None
+    if resultat != Qgis.GeometryOperationResult.Success:
+        _journal.warning(
+            "Conversion vers le SCR de la couche %s refusée", couche.name()
+        )
+        return None
+    return copie
+
+
+def sommetsVersScrCouche(couche, sommets):
+    """Sommets d'un tracé dans le SCR de la couche, ou None si impossible."""
+    transformation = transformationVersCouche(couche)
+    if transformation is None:
+        return list(sommets)
+    convertis = []
+    try:
+        for sommet in sommets:
+            point = transformation.transform(QgsPointXY(sommet.x(), sommet.y()))
+            if sommet.is3D():
+                convertis.append(QgsPoint(point.x(), point.y(), sommet.z()))
+            else:
+                convertis.append(QgsPoint(point.x(), point.y()))
+    except Exception:
+        _journal.exception(
+            "Conversion vers le SCR de la couche %s impossible", couche.name()
+        )
+        return None
+    return convertis
+
+
+MOTIF_CONVERSION_SCR = (
+    "Les sommets tracés n'ont pas pu être convertis dans le système de "
+    "coordonnées de la couche : rien n'a été écrit."
+)
+
+
 def ajouterEntite(couche, geometrie, ouvrirFormulaire=False):
     """Ajoute une entité par le tampon d'édition de la couche.
 
@@ -177,6 +251,11 @@ def ajouterEntite(couche, geometrie, ouvrirFormulaire=False):
 
     Retourne l'entité ajoutée, ou None.
     """
+    geometrie = versScrCouche(couche, geometrie)
+    if geometrie is None:
+        avertir_utilisateur(MOTIF_CONVERSION_SCR)
+        return None
+
     geometrie, motif = conformerGeometrie(couche, geometrie)
     if geometrie is None:
         avertir_utilisateur(motif)
@@ -348,6 +427,11 @@ def ajouterAvecRognage(couche, geometrie):
 
     Retourne l'entité ajoutée, ou None.
     """
+    geometrie = versScrCouche(couche, geometrie)
+    if geometrie is None:
+        avertir_utilisateur(MOTIF_CONVERSION_SCR)
+        return None
+
     geometrie, motif = conformerGeometrie(couche, geometrie)
     if geometrie is None:
         avertir_utilisateur(motif)
@@ -589,6 +673,11 @@ def decouper(couche, sommets):
             "Aucune entité sélectionnée : sélectionner l'entité à découper "
             "avant de tracer la ligne de coupe."
         )
+        return False
+
+    sommets = sommetsVersScrCouche(couche, sommets)
+    if sommets is None:
+        avertir_utilisateur(MOTIF_CONVERSION_SCR)
         return False
 
     ligne = QgsGeometry(QgsLineString(sommets))
