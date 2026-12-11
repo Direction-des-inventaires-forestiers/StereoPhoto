@@ -122,7 +122,7 @@ def preparer(dossier_source):
     espace = {
         "QPointF": Point,
         "math": math,
-        "directionProchainModele": espaceOrientation["directionProchainModele"],
+        "directionsCandidates": espaceOrientation["directionsCandidates"],
         "coordSurUnModele": espaceGestion["coordSurUnModele"],
         "PAR_CAMERA_ORIENTATION_TOLERANCE_DEG": 20,
     }
@@ -209,6 +209,45 @@ def cas_chargement(Application):
         lambda: verifier("loin", []),
     )
     noter(echecs, "aucun voisin : rien ne se charge", lambda: verifier(None, []))
+    return echecs
+
+
+def cas_coin(Application):
+    """Au coin d'un modèle, les deux bords franchis sont essayés.
+
+    Croix à 20 px du coin haut-gauche, au-delà des deux marges : nord en haut,
+    xMin mène à L et yMin à U, L étant essayé en premier. Seul le premier bord
+    l'était : quand la paire de L ne couvrait pas la position, rien ne se
+    chargeait, même si celle de U la couvrait. Relevé à la revue du Sprint B.
+    """
+    echecs = []
+    coord = (299010.0, 5400990.0)
+
+    def verifier(gauche, haut, attendu):
+        app = Application("proche")
+        app.infoNeighbors["left"] = (gauche, 0.5, 0.0)
+        app.infoNeighbors["up"] = [(haut, 0.5, 0.0)]
+        px, py = app.leftPictureManager.coordToPixel(coord, app.cursorAltitude)
+        point = Point(px, py)
+        rangeX, rangeY, _ = app.bordFranchi(point)
+        app.calculNextPairWithPos(rangeX, rangeY, point, coord)
+        assert app.chargements == attendu, "chargements : %s" % app.chargements
+
+    noter(
+        echecs,
+        "coin : paire du 1er bord hors position, celle du 2e retenue",
+        lambda: verifier("loin", "proche", [("U", ("proche", "proche_d"))]),
+    )
+    noter(
+        echecs,
+        "coin : les deux couvrent, le 1er bord garde la priorité",
+        lambda: verifier("proche", "proche", [("L", ("proche", "proche_d"))]),
+    )
+    noter(
+        echecs,
+        "coin : aucune ne couvre, rien ne se charge",
+        lambda: verifier("loin", "loin", []),
+    )
     return echecs
 
 
@@ -353,6 +392,7 @@ def executer(dossier_source):
     Application, chemin_app = preparer(dossier_source)
     return (
         cas_chargement(Application)
+        + cas_coin(Application)
         + cas_constat(Application)
         + cas_paire_courante(Application)
         + cas_garde(chemin_app)

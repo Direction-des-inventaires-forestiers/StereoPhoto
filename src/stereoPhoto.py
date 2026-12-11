@@ -104,7 +104,7 @@ from .gestionDossier import (
     identifiantsVoisins,
     coordSurUnModele,
 )
-from .orientationModele import directionProchainModele
+from .orientationModele import directionsCandidates
 from .config import (
     DONNEES_SCR_EPSG,
     EDITION_OUTIL_PAR_DEFAUT,
@@ -3200,14 +3200,15 @@ class stereoPhoto(object):
         seule pièce de cette décision qui se vérifie sans QGIS.
 
         Avec `coord`, la position terrain visée, le voisin n'est retenu que si
-        une paire voisine la couvre de ses deux photos (paireCouvrante()). Les bords franchis sont examinés l'un après l'autre : à
+        une paire voisine la couvre de ses deux photos (paireCouvrante()).
+        Les bords franchis sont examinés l'un après l'autre : à
         un coin du bloc, un bord sans voisin était sauté et le bord suivant
         chargeait un voisin qui ne couvrait pas la position. setStartingView()
         se repliait alors sur le centre de l'image et le zoom par défaut.
         Constaté le 2026-11-19 au coin sud-est du bloc, en navigation
         synchronisée.
         """
-        direction = directionProchainModele(
+        directions = directionsCandidates(
             math.degrees(self.leftPictureManager.kappa),
             PAR_CAMERA_ORIENTATION_TOLERANCE_DEG,
             qpoint.x(),
@@ -3216,11 +3217,16 @@ class stereoPhoto(object):
             rangeY,
             self.voisinsDisponibles(),
         )
-        if direction is None or coord is None:
-            return direction
-        if self.paireCouvrante(direction, coord) is None:
-            return None
-        return direction
+        if coord is None:
+            return directions[0] if directions else None
+        # Au coin d'un modèle, deux bords sont franchis : chacun est essayé, et
+        # le premier dont une paire couvre la position est retenu. Seul le
+        # premier l'était, et la croix restait bloquée quand sa paire ne
+        # couvrait pas la position alors que celle de l'autre bord la couvrait.
+        for direction in directions:
+            if self.paireCouvrante(direction, coord) is not None:
+                return direction
+        return None
 
     def calculNextPairWithPos(self, rangeX, rangeY, qpoint, coord=None):
         direction = self.directionCouvrante(rangeX, rangeY, qpoint, coord)

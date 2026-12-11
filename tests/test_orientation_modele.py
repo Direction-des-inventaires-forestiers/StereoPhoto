@@ -164,6 +164,39 @@ def casDecisionComplete(mod):
     return echecs, "bords, coin, voisin absent, centre"
 
 
+def casDirectionsCandidates(mod):
+    """directionsCandidates() rend tous les bords franchis, dans l'ordre."""
+    echecs = []
+
+    # Coin bas-gauche, nord en haut : les deux directions, xMin d'abord.
+    obtenu = mod.directionsCandidates(
+        0, TOLERANCE, 50.0, 150.0, RANGE_X, RANGE_Y, TOUS_VOISINS
+    )
+    if obtenu != ["L", "U"]:
+        echecs.append("coin xMin+yMin : ['L', 'U'] attendu, reçu %s" % obtenu)
+
+    # Même coin, voisin gauche absent : seule U reste.
+    obtenu = mod.directionsCandidates(
+        0, TOLERANCE, 50.0, 150.0, RANGE_X, RANGE_Y, dict(TOUS_VOISINS, L=False)
+    )
+    if obtenu != ["U"]:
+        echecs.append("coin sans voisin gauche : ['U'] attendu, reçu %s" % obtenu)
+
+    # Un seul bord, puis aucun : une direction, puis la liste vide.
+    obtenu = mod.directionsCandidates(
+        0, TOLERANCE, 50.0, 500.0, RANGE_X, RANGE_Y, TOUS_VOISINS
+    )
+    if obtenu != ["L"]:
+        echecs.append("bord xMin seul : ['L'] attendu, reçu %s" % obtenu)
+    obtenu = mod.directionsCandidates(
+        0, TOLERANCE, 500.0, 500.0, RANGE_X, RANGE_Y, TOUS_VOISINS
+    )
+    if obtenu != []:
+        echecs.append("point au centre : liste vide attendue, reçu %s" % obtenu)
+
+    return echecs, "coin à deux directions, voisin absent, centre"
+
+
 def casBordInconnu(mod):
     """Un nom de bord erroné doit lever, pas renvoyer une direction au hasard."""
     try:
@@ -177,6 +210,7 @@ CAS = (
     ("table complète : 4 orientations x 4 bords", casTableComplete),
     ("bornes de la tolérance kappa", casBornesTolerance),
     ("décision complète sur un point", casDecisionComplete),
+    ("directions candidates au coin", casDirectionsCandidates),
     ("nom de bord inconnu", casBordInconnu),
 )
 
