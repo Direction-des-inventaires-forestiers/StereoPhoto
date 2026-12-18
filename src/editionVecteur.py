@@ -30,15 +30,21 @@ le `beginEditCommand()`, et `destroyEditCommand()` défait alors le geste
 précédent.
 
 Le module ne porte que ce que les outils d'édition appellent. La suppression
-d'entités et l'abandon d'un tampon entier n'en font pas partie : les écrire
-sans qu'aucun geste ne les atteigne aurait ajouté du code inatteignable.
-QGIS offre les deux, dans l'état atteint après la touche Échap.
+d'entités n'y entre que par le rognage à l'ajout, qui retire une voisine
+entièrement recouverte, et par la fusion. L'abandon d'un tampon entier n'en
+fait pas partie : l'écrire sans qu'aucun geste ne l'atteigne aurait ajouté du
+code inatteignable. QGIS l'offre, dans l'état atteint après la touche Échap.
 """
 
 from qgis.core import (
     Qgis,
+    QgsCoordinateTransform,
+    QgsFeatureRequest,
     QgsGeometry,
     QgsLineString,
+    QgsPoint,
+    QgsPointXY,
+    QgsProject,
     QgsVectorDataProvider,
     QgsVectorLayerEditUtils,
     QgsVectorLayerUtils,
@@ -160,6 +166,76 @@ def conformerGeometrie(couche, geometrie):
     return geometrie, ""
 
 
+def transformationVersCouche(couche):
+    """Transformation du SCR du projet vers celui de la couche, ou None.
+
+    Les sommets tracés viennent du canevas, donc du SCR du projet. Rien ne
+    les convertissait vers le SCR de la couche éditée (EDI-02) : sans effet
+    tant que les deux concordent, ce que l'extension pose au choix de la
+    couche, mais l'ajout écrivait au mauvais endroit si le SCR du projet
+    était changé ensuite. None quand les deux concordent, ou si l'un n'est
+    pas valide : il n'y a alors rien à convertir.
+    """
+    projet = QgsProject.instance()
+    source = projet.crs()
+    cible = couche.crs()
+    if not source.isValid() or not cible.isValid() or source == cible:
+        return None
+    return QgsCoordinateTransform(source, cible, projet)
+
+
+def versScrCouche(couche, geometrie):
+    """Copie de la géométrie dans le SCR de la couche, ou None si impossible.
+
+    La cote n'est pas touchée : la transformation est plane, et l'altitude
+    portée par le tracé reste celle du MNT et de la croix.
+    """
+    transformation = transformationVersCouche(couche)
+    if transformation is None:
+        return geometrie
+    copie = QgsGeometry(geometrie)
+    try:
+        resultat = copie.transform(transformation)
+    except Exception:
+        _journal.exception(
+            "Conversion vers le SCR de la couche %s impossible", couche.name()
+        )
+        return None
+    if resultat != Qgis.GeometryOperationResult.Success:
+        _journal.warning(
+            "Conversion vers le SCR de la couche %s refusée", couche.name()
+        )
+        return None
+    return copie
+
+
+def sommetsVersScrCouche(couche, sommets):
+    """Sommets d'un tracé dans le SCR de la couche, ou None si impossible."""
+    transformation = transformationVersCouche(couche)
+    if transformation is None:
+        return list(sommets)
+    convertis = []
+    try:
+        for sommet in sommets:
+            point = transformation.transform(QgsPointXY(sommet.x(), sommet.y()))
+            if sommet.is3D():
+                convertis.append(QgsPoint(point.x(), point.y(), sommet.z()))
+            else:
+                convertis.append(QgsPoint(point.x(), point.y()))
+    except Exception:
+        _journal.exception(
+            "Conversion vers le SCR de la couche %s impossible", couche.name()
+        )
+        return None
+    return convertis
+
+
+MOTIF_CONVERSION_SCR = (
+    "Les sommets tracés n'ont pas pu être convertis dans le système de "
+    "coordonnées de la couche : rien n'a été écrit."
+)
+
+
 def ajouterEntite(couche, geometrie, ouvrirFormulaire=False):
     """Ajoute une entité par le tampon d'édition de la couche.
 
@@ -175,6 +251,11 @@ def ajouterEntite(couche, geometrie, ouvrirFormulaire=False):
 
     Retourne l'entité ajoutée, ou None.
     """
+    geometrie = versScrCouche(couche, geometrie)
+    if geometrie is None:
+        avertir_utilisateur(MOTIF_CONVERSION_SCR)
+        return None
+
     geometrie, motif = conformerGeometrie(couche, geometrie)
     if geometrie is None:
         avertir_utilisateur(motif)
@@ -217,6 +298,234 @@ def ajouterEntite(couche, geometrie, ouvrirFormulaire=False):
         return None
 
     couche.triggerRepaint()
+    return entite
+
+
+# Aire sous laquelle une superposition est tenue pour un simple contact de
+# limite, et un reste de rognage pour vide. En unités de la couche, soit des
+# mètres carrés dans les systèmes projetés des données de la DIF : un
+# centimètre carré, bien en deçà de ce qu'un tracé à la main peut viser.
+ROGNAGE_AIRE_MIN = 1e-4
+
+
+def planifierRognage(couche, nouvelle):
+    """Calcule, sans écrire, le rognage des voisines par une nouvelle géométrie.
+
+    Demande QST-2026-004, décision D-36 : à l'ajout d'un polygone, la nouvelle
+    géométrie a priorité et la partie superposée est retirée des entités
+    existantes de la couche. Seules les entités dont la superposition a une
+    aire sont touchées : un simple contact de limite ne modifie rien, ce qui
+    garde l'objet du scénario M-70.
+
+    Rend `(operations, ignorees)` :
+
+    - `operations` : liste de tuples, dans l'ordre d'écriture,
+      `("modifier", fid, géométrie)`, `("supprimer", fid, None)` ou
+      `("ajouter", attributs, géométrie)`. Une voisine entièrement recouverte
+      est supprimée ; une voisine scindée en plusieurs morceaux devient
+      multipartie si la couche l'accepte, sinon le premier morceau garde
+      l'entité et chacun des autres devient une entité qui porte une copie de
+      ses attributs, sans sa clé ;
+    - `ignorees` : identifiants des voisines qui n'ont pas pu être rognées,
+      laissées intactes.
+    """
+    operations = []
+    ignorees = []
+    coucheMultiple = QgsWkbTypes.isMultiType(couche.wkbType())
+    cles = set(couche.primaryKeyAttributes())
+
+    requete = QgsFeatureRequest(nouvelle.boundingBox())
+    for voisine in couche.getFeatures(requete):
+        geometrie = voisine.geometry()
+        if geometrie is None or geometrie.isNull() or geometrie.isEmpty():
+            continue
+
+        if not geometrie.isGeosValid():
+            geometrie = geometrie.makeValid()
+
+        commune = geometrie.intersection(nouvelle)
+        if commune is None or commune.isNull() or commune.area() <= ROGNAGE_AIRE_MIN:
+            continue
+
+        reste = geometrie.difference(nouvelle)
+        if reste is None or reste.isNull():
+            ignorees.append(voisine.id())
+            _journal.warning("Rognage impossible de l'entité %s", voisine.id())
+            continue
+
+        if reste.isEmpty() or reste.area() <= ROGNAGE_AIRE_MIN:
+            operations.append(("supprimer", voisine.id(), None))
+            continue
+
+        # Une différence de polygones est surfacique, mais une géométrie
+        # rendue valide peut avoir laissé une collection : seules les parties
+        # surfaciques sont gardées.
+        if QgsWkbTypes.flatType(reste.wkbType()) == QgsWkbTypes.GeometryCollection:
+            reste = reste.convertToType(QgsWkbTypes.PolygonGeometry, True)
+            if reste is None or reste.isNull():
+                ignorees.append(voisine.id())
+                continue
+
+        if coucheMultiple or not reste.isMultipart():
+            morceaux = [reste]
+        else:
+            morceaux = [
+                m for m in reste.asGeometryCollection() if m.area() > ROGNAGE_AIRE_MIN
+            ]
+
+        conformes = []
+        for morceau in morceaux:
+            morceau, motif = conformerGeometrie(couche, morceau)
+            if morceau is None:
+                _journal.warning(
+                    "Morceau refusé pour l'entité %s : %s", voisine.id(), motif
+                )
+                break
+            conformes.append(morceau)
+        if len(conformes) != len(morceaux) or not conformes:
+            ignorees.append(voisine.id())
+            continue
+
+        operations.append(("modifier", voisine.id(), conformes[0]))
+        if len(conformes) > 1:
+            attributs = {
+                i: valeur
+                for i, valeur in enumerate(voisine.attributes())
+                if i not in cles
+            }
+            for morceau in conformes[1:]:
+                operations.append(("ajouter", attributs, morceau))
+
+    return operations, ignorees
+
+
+def calculerRognage(couche, geometrie):
+    """`planifierRognage()`, ou None si le calcul lève.
+
+    Le calcul précède toute écriture : son échec n'ouvre pas l'édition, et
+    l'appelant ajoute alors l'entité sans rognage, pour ne pas perdre le
+    tracé.
+    """
+    try:
+        return planifierRognage(couche, geometrie)
+    except Exception:
+        _journal.exception("Calcul du rognage échoué sur la couche %s", couche.name())
+        return None
+
+
+def ajouterAvecRognage(couche, geometrie):
+    """Ajoute un polygone et retire sa surface des entités qu'il recouvre.
+
+    Demande QST-2026-004, décision D-36. L'ajout et tous les rognages tiennent
+    dans une seule commande d'édition : une frappe d'annulation défait le
+    geste entier, et non la moitié (D-20).
+
+    Un tracé qui se recoupe lui-même n'est pas une surface valide : il est
+    ajouté tel quel, comme avant, et les voisines restent intactes, plutôt
+    que de perdre un tracé de plusieurs dizaines de sommets. Il en va de même
+    si le calcul du rognage échoue. Dans les deux cas, un message le dit.
+
+    Retourne l'entité ajoutée, ou None.
+    """
+    geometrie = versScrCouche(couche, geometrie)
+    if geometrie is None:
+        avertir_utilisateur(MOTIF_CONVERSION_SCR)
+        return None
+
+    geometrie, motif = conformerGeometrie(couche, geometrie)
+    if geometrie is None:
+        avertir_utilisateur(motif)
+        return None
+
+    operations = []
+    ignorees = []
+    traceValide = geometrie.isGeosValid()
+    rognageEchoue = False
+    if traceValide:
+        plan = calculerRognage(couche, geometrie)
+        if plan is None:
+            rognageEchoue = True
+        else:
+            operations, ignorees = plan
+
+    if not ouvrirEdition(couche):
+        return None
+
+    commandeOuverte = False
+    try:
+        entite = QgsVectorLayerUtils.createFeature(couche, geometrie)
+        couche.beginEditCommand("StereoPhoto : ajout avec rognage")
+        commandeOuverte = True
+        reussi = couche.addFeature(entite)
+        for nature, cible, morceau in operations:
+            if not reussi:
+                break
+            if nature == "modifier":
+                reussi = couche.changeGeometry(cible, morceau)
+            elif nature == "supprimer":
+                reussi = couche.deleteFeature(cible)
+            else:
+                neuve = QgsVectorLayerUtils.createFeature(couche, morceau, cible)
+                reussi = couche.addFeature(neuve)
+        if not reussi:
+            couche.destroyEditCommand()
+            commandeOuverte = False
+            avertir_utilisateur(
+                "L'ajout avec rognage n'a pas pu être écrit dans la couche "
+                "« %s » : rien n'a été modifié." % couche.name()
+            )
+            _journal.warning("Écriture refusée pendant l'ajout avec rognage")
+            return None
+        couche.endEditCommand()
+        commandeOuverte = False
+    except Exception:
+        if commandeOuverte:
+            couche.destroyEditCommand()
+        _journal.exception(
+            "Échec de l'ajout avec rognage sur la couche %s", couche.name()
+        )
+        avertir_utilisateur(
+            "L'ajout d'une entité a échoué. Voir le journal de l'extension."
+        )
+        return None
+
+    couche.triggerRepaint()
+
+    rognees = {cible for nature, cible, _m in operations if nature == "modifier"}
+    supprimees = [cible for nature, cible, _m in operations if nature == "supprimer"]
+    morceaux = sum(1 for nature, _c, _m in operations if nature == "ajouter")
+    _journal.info(
+        "Ajout avec rognage sur %s : %d rognée(s), %d supprimée(s), %d morceau(x) "
+        "ajouté(s), %d ignorée(s)",
+        couche.name(),
+        len(rognees),
+        len(supprimees),
+        morceaux,
+        len(ignorees),
+    )
+    if rognageEchoue:
+        avertir_utilisateur(
+            "Entité ajoutée, mais le calcul du rognage a échoué : les entités "
+            "voisines n'ont pas été rognées. Voir le journal de l'extension."
+        )
+    elif not traceValide:
+        avertir_utilisateur(
+            "Entité ajoutée, mais le tracé se recoupe lui-même : les entités "
+            "voisines n'ont pas été rognées."
+        )
+    elif ignorees:
+        avertir_utilisateur(
+            "Entité ajoutée ; %d entité(s) voisine(s) n'ont pas pu être "
+            "rognées et restent superposées (identifiant(s) %s)."
+            % (len(ignorees), ", ".join(str(i) for i in ignorees))
+        )
+    elif rognees or supprimees:
+        bilan = "Entité ajoutée ; %d voisine(s) rognée(s)" % len(rognees)
+        if supprimees:
+            bilan += ", %d entièrement recouverte(s) et supprimée(s)" % len(supprimees)
+        if morceaux:
+            bilan += ", %d morceau(x) devenu(s) entité(s)" % morceaux
+        avertir_utilisateur(bilan + ".", niveau=20)
     return entite
 
 
@@ -364,6 +673,11 @@ def decouper(couche, sommets):
             "Aucune entité sélectionnée : sélectionner l'entité à découper "
             "avant de tracer la ligne de coupe."
         )
+        return False
+
+    sommets = sommetsVersScrCouche(couche, sommets)
+    if sommets is None:
+        avertir_utilisateur(MOTIF_CONVERSION_SCR)
         return False
 
     ligne = QgsGeometry(QgsLineString(sommets))

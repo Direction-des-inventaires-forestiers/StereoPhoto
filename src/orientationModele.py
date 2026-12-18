@@ -19,7 +19,7 @@ demandant l'extraction.
 
 # Les quatre bords du cadrage, dans le repère pixel de la photo de gauche, et
 # dans l'ordre de priorité d'origine : au franchissement simultané de deux
-# bords (un coin), c'est le premier de cette liste qui décide.
+# bords (un coin), le premier de cette liste est essayé en premier.
 BORDS = ("xMin", "xMax", "yMin", "yMax")
 
 # Les quatre directions de voisinage, telles que les nomme findNextPair().
@@ -62,10 +62,10 @@ def directionVoisin(kappaDeg, bord, toleranceDeg):
     return TABLES_ORIENTATION[orientationCamera(kappaDeg, toleranceDeg)][bord]
 
 
-def directionProchainModele(
+def directionsCandidates(
     kappaDeg, toleranceDeg, x, y, rangeX, rangeY, voisinDisponible
 ):
-    """Direction du modèle à charger, ou None s'il n'y a rien à charger.
+    """Directions des modèles à essayer, dans l'ordre de priorité des bords.
 
     `x` et `y` sont la position à tester dans le repère pixel de la photo de
     gauche : la croix en navigation synchronisée, le centre de la vue en
@@ -73,8 +73,12 @@ def directionProchainModele(
     rétrécies de la marge de bordure. `voisinDisponible` indique, par
     direction, si un modèle voisin existe.
 
-    Un bord franchi vers une direction sans voisin n'arrête pas l'examen : les
-    bords suivants sont encore essayés, comme dans le code d'origine.
+    Rend la liste des directions des bords franchis dont le voisin existe :
+    vide s'il n'y a rien à charger, deux directions à un coin. Le choix entre
+    elles revient à l'appelant, qui sait si une paire couvre la position :
+    rendre la seule première faisait qu'au coin d'un modèle, le second bord
+    n'était jamais essayé quand la paire du premier ne couvrait pas la
+    position. Relevé à la revue du Sprint B.
     """
     franchi = {
         "xMin": x < rangeX[0],
@@ -82,10 +86,25 @@ def directionProchainModele(
         "yMin": y < rangeY[0],
         "yMax": y > rangeY[1],
     }
+    directions = []
     for bord in BORDS:
         if not franchi[bord]:
             continue
         direction = directionVoisin(kappaDeg, bord, toleranceDeg)
-        if voisinDisponible.get(direction):
-            return direction
-    return None
+        if voisinDisponible.get(direction) and direction not in directions:
+            directions.append(direction)
+    return directions
+
+
+def directionProchainModele(
+    kappaDeg, toleranceDeg, x, y, rangeX, rangeY, voisinDisponible
+):
+    """Direction du premier modèle à essayer, ou None s'il n'y a rien à charger.
+
+    Un bord franchi vers une direction sans voisin n'arrête pas l'examen : les
+    bords suivants sont encore essayés, comme dans le code d'origine.
+    """
+    directions = directionsCandidates(
+        kappaDeg, toleranceDeg, x, y, rangeX, rangeY, voisinDisponible
+    )
+    return directions[0] if directions else None

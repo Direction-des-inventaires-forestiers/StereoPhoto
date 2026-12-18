@@ -581,7 +581,7 @@ def cas_limite_bloc(chemin_app):
     espace = {
         "QPointF": Point,
         "math": __import__("math"),
-        "directionProchainModele": espaceOrientation["directionProchainModele"],
+        "directionsCandidates": espaceOrientation["directionsCandidates"],
         "coordSurUnModele": espaceGestion["coordSurUnModele"],
         "PAR_CAMERA_ORIENTATION_TOLERANCE_DEG": 20,
         "NAVIGATION_LIMITE_BLOC_AU_DELA": lire_constantes(

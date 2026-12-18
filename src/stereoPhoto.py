@@ -104,7 +104,7 @@ from .gestionDossier import (
     identifiantsVoisins,
     coordSurUnModele,
 )
-from .orientationModele import directionProchainModele
+from .orientationModele import directionsCandidates
 from .config import (
     DONNEES_SCR_EPSG,
     EDITION_OUTIL_PAR_DEFAUT,
@@ -3200,14 +3200,15 @@ class stereoPhoto(object):
         seule pièce de cette décision qui se vérifie sans QGIS.
 
         Avec `coord`, la position terrain visée, le voisin n'est retenu que si
-        une paire voisine la couvre de ses deux photos (paireCouvrante()). Les bords franchis sont examinés l'un après l'autre : à
+        une paire voisine la couvre de ses deux photos (paireCouvrante()).
+        Les bords franchis sont examinés l'un après l'autre : à
         un coin du bloc, un bord sans voisin était sauté et le bord suivant
         chargeait un voisin qui ne couvrait pas la position. setStartingView()
         se repliait alors sur le centre de l'image et le zoom par défaut.
         Constaté le 2026-11-19 au coin sud-est du bloc, en navigation
         synchronisée.
         """
-        direction = directionProchainModele(
+        directions = directionsCandidates(
             math.degrees(self.leftPictureManager.kappa),
             PAR_CAMERA_ORIENTATION_TOLERANCE_DEG,
             qpoint.x(),
@@ -3216,11 +3217,16 @@ class stereoPhoto(object):
             rangeY,
             self.voisinsDisponibles(),
         )
-        if direction is None or coord is None:
-            return direction
-        if self.paireCouvrante(direction, coord) is None:
-            return None
-        return direction
+        if coord is None:
+            return directions[0] if directions else None
+        # Au coin d'un modèle, deux bords sont franchis : chacun est essayé, et
+        # le premier dont une paire couvre la position est retenu. Seul le
+        # premier l'était, et la croix restait bloquée quand sa paire ne
+        # couvrait pas la position alors que celle de l'autre bord la couvrait.
+        for direction in directions:
+            if self.paireCouvrante(direction, coord) is not None:
+                return direction
+        return None
 
     def calculNextPairWithPos(self, rangeX, rangeY, qpoint, coord=None):
         direction = self.directionCouvrante(rangeX, rangeY, qpoint, coord)
@@ -3327,6 +3333,16 @@ class stereoPhoto(object):
             mousePos[1] + tolerance,
         )
         pointClic = QgsGeometry.fromPointXY(QgsPointXY(mousePos[0], mousePos[1]))
+        # Le clic est dans le SCR du projet, les entités dans celui de la
+        # couche (EDI-02) : sans effet tant que les deux concordent.
+        transformation = editionVecteur.transformationVersCouche(self.vectorLayer)
+        if transformation is not None:
+            try:
+                rectangle = transformation.transformBoundingBox(rectangle)
+                pointClic.transform(transformation)
+            except Exception:
+                self.journal.exception("Clic de sélection non converti")
+                return
         typeGeo = self.typeGeometrieCouche()
 
         candidats = []
@@ -3454,6 +3470,63 @@ class stereoPhoto(object):
         else:
             self.list3DPoint.append(QgsPoint(mousePos[0], mousePos[1], altitude))
 
+        # Le bouton Annuler retire maintenant un sommet pendant un tracé : il
+        # s'active dès le premier, même si la pile de la couche est vide.
+        self.majEtatActionsEdition()
+
+    def retirerDernierSommet(self):
+        """Retire le dernier sommet posé ; le tracé reprend au précédent.
+
+        Demande QST-2026-003 : un sommet mal posé obligeait à abandonner
+        un tracé de plusieurs dizaines de points. Le dernier trait figé des
+        deux vues, qui menait au sommet retiré, part avec lui ; son origine
+        est la position du sommet précédent, dans le repère de l'image, ce
+        qui évite de la reprojeter. Un trait absent signifie deux clics sans
+        mouvement entre eux, donc deux sommets au même point : l'origine du
+        trait courant ne change pas.
+
+        Le dernier sommet retiré abandonne le tracé, plutôt que de laisser
+        un tracé ouvert sans sommet.
+        """
+        if len(self.list3DPoint) <= 1:
+            self.annulerTraceEnCours()
+            self.journal.info("Dernier sommet retiré : le tracé est abandonné")
+            return
+
+        self.list3DPoint.pop()
+
+        for fenetre, nomListe, nomDepart in (
+            (
+                getattr(self, "graphWindowLeft", None),
+                "listLeftLineObj",
+                "startDrawPointLeft",
+            ),
+            (
+                getattr(self, "graphWindowRight", None),
+                "listRightLineObj",
+                "startDrawPointRight",
+            ),
+        ):
+            traits = getattr(self, nomListe, [])
+            trait = traits.pop() if traits else None
+            if trait is None:
+                continue
+            setattr(self, nomDepart, trait.line().p1())
+            if fenetre is not None:
+                fenetre.drawingLineGroup.removeFromGroup(trait)
+                fenetre.scene.removeItem(trait)
+
+        if hasattr(self, "graphWindowLeft"):
+            self.editCurrentWorkingLine()
+
+        if hasattr(self, "navigMapTool") and self.navigMapTool.activateDrawing:
+            self.navigMapTool.reconstruireTrace(self.list3DPoint)
+
+        self.journal.info(
+            "Sommet retiré : %d sommet(s) restant(s)", len(self.list3DPoint)
+        )
+        self.majEtatActionsEdition()
+
     def cloreLigne(self, _mousePos, _modificateurs):
         """Clic droit : la ligne tracée est ajoutée telle quelle, sans anneau."""
         sommets = list(self.list3DPoint)
@@ -3478,6 +3551,11 @@ class stereoPhoto(object):
         suffisait à déclencher : des peuplements adjacents, qui partagent
         toujours une limite, s'avalaient l'un l'autre. La combinaison est
         maintenant un geste explicite, par l'outil Combiner.
+
+        Demande QST-2026-004, décision D-36 : la nouvelle entité a priorité.
+        La partie qu'elle recouvre est retirée des entités existantes, sans
+        fusion ; un simple contact de limite ne modifie rien. L'ajout et les
+        rognages forment un seul geste, qu'une frappe d'annulation défait.
         """
         sommets = list(self.list3DPoint)
         self.annulerTraceEnCours()
@@ -3492,7 +3570,7 @@ class stereoPhoto(object):
 
         anneau = QgsLineString(sommets + [sommets[0]])
         geometrie = QgsGeometry(QgsPolygon(anneau))
-        if editionVecteur.ajouterEntite(self.vectorLayer, geometrie) is not None:
+        if editionVecteur.ajouterAvecRognage(self.vectorLayer, geometrie) is not None:
             self.rafraichirGeometries()
 
     def cloreDecoupe(self, _mousePos, _modificateurs):
@@ -3541,6 +3619,10 @@ class stereoPhoto(object):
         # laisser en place afficherait un geste qui n'existe plus.
         if hasattr(self, "navigMapTool"):
             self.navigMapTool.reinitialiserTrace()
+
+        # Sans tracé, le bouton Annuler revient à la seule pile de la couche.
+        if hasattr(self, "actionAnnulerEdition"):
+            self.majEtatActionsEdition()
 
     def rafraichirGeometries(self):
         """Relance le calcul des géométries affichées, si les vues sont là.
@@ -3670,13 +3752,17 @@ class stereoPhoto(object):
             self.journal.debug("Pile d'annulation de couche déjà rompue")
 
     def majEtatActionsEdition(self, *_args):
-        """Active ou grise les boutons Enregistrer et Annuler."""
+        """Active ou grise les boutons Enregistrer et Annuler.
+
+        Pendant un tracé, Annuler retire le dernier sommet posé : le bouton
+        est actif même si la pile de la couche est vide.
+        """
         couche = self.vectorLayer
         enAttente, _nombre = editionVecteur.modificationsEnAttente(couche)
         self.actionEnregistrerEdition.setEnabled(bool(enAttente))
 
-        peutAnnuler = False
-        if couche is not None and couche.isEditable():
+        peutAnnuler = bool(getattr(self, "traceEnCours", False))
+        if not peutAnnuler and couche is not None and couche.isEditable():
             try:
                 peutAnnuler = couche.undoStack().canUndo()
             except RuntimeError:
@@ -3725,7 +3811,17 @@ class stereoPhoto(object):
         self.majEtatActionsEdition()
 
     def annulerEdition(self):
-        """Défait le dernier geste d'édition sur la couche éditable."""
+        """Défait le dernier geste : un sommet du tracé en cours, sinon une écriture.
+
+        Une seule touche, deux portées départagées par l'état (QST-2026-003).
+        Pendant un tracé, les sommets ne sont pas encore dans la pile de la
+        couche : c'est le dernier posé qui est retiré. Hors tracé, le
+        comportement est celui de D-20, le dernier geste écrit au tampon.
+        """
+        if self.traceEnCours:
+            self.retirerDernierSommet()
+            return
+
         if self.vectorLayer is None:
             return
 
